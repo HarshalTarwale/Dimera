@@ -33,12 +33,13 @@ that changes `scripts/setup-db.mjs`.
   closes at `salonCloses`. **Both are provisional: confirm them with the salon.**
 - A booking holds its artisan's time while it is new, confirmed or completed.
   Cancelled, declined and no-show bookings free it.
-- Customers only see free times, and only free artisans. A request for a named
-  artisan is refused if they overlap another booking. "No preference" requests
-  are refused once every artisan is committed.
-- The check and the save are one database statement under a per-day lock
-  (`insertIfFree` in `lib/slots.ts`), so simultaneous requests can't both win.
-  The same rule is in `checkSlot` (`lib/availability.ts`); change them together.
+- Customers only see free times, and only free artisans. A request is refused
+  if its artisan overlaps another booking, or if it would leave a "No
+  preference" visit with nobody free for all of it. The rule is `checkSlot` in
+  `lib/availability.ts`.
+- A request is saved only if the day hasn't changed since it was checked, while
+  holding a per-day lock (`insertIfFree` in `lib/slots.ts`), so simultaneous
+  requests can't both win. Others retry rather than queue for the lock.
 - The dashboard can still deliberately double-book: it warns, and "Save anyway"
   overrides. Overlaps are outlined in red on the calendar.
 - Run `npm run db:setup` before deploying: it adds the `duration_min` column.

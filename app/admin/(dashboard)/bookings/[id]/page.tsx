@@ -84,8 +84,8 @@ export default async function BookingPage({
 
       {showFull && (
         <div className="adm-alert adm-alert-warn">
-          Every artisan is booked at some point during this visit, so no one is
-          free to take it. Move it or change the artisan.
+          There aren&rsquo;t enough free artisans to cover this visit and every
+          booking around it. Move one of them or change its artisan.
         </div>
       )}
 

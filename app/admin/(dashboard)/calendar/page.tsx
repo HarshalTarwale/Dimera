@@ -144,7 +144,7 @@ export default async function CalendarPage({
       const mine = shown.filter((b) => b.stylist === id);
       return {
         key: id,
-        isToday: false,
+        isToday: date === today,
         events: mine.map((b) => toEvent(b, false)),
         addHref: addHref(date, id),
         header: (

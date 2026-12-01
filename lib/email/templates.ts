@@ -1,6 +1,8 @@
 import "server-only";
 import { serviceName, stylistName, type Booking } from "@/lib/bookings";
 import { contact, formatPrice, menuItems } from "@/lib/data";
+import { fromMinutes, toMinutes } from "@/lib/availability";
+import { shorten } from "@/lib/text";
 import { formatShortDate } from "@/lib/time";
 
 export type EmailKind =
@@ -39,12 +41,11 @@ const escape = (value: string) =>
 
 /** One line only, so customer text can never add email headers. */
 const oneLine = (value: string, max = 120) =>
-  value.replace(/\s+/g, " ").trim().slice(0, max);
+  shorten(value.replace(/\s+/g, " ").trim(), max);
 
 const firstName = (b: Booking) => b.name.trim().split(/\s+/)[0] || "there";
 
-const longDate = (date: string) =>
-  `${formatShortDate(date)}`;
+const longDate = formatShortDate;
 
 function bookingRows(b: Booking): Row[] {
   const price = menuItems.find((s) => s.id === b.service)?.price;
@@ -68,12 +69,14 @@ const where = (): Row => [
   contact.mapsUrl,
 ];
 
-/** A calendar entry. Treatment lengths aren't recorded, so it blocks an hour. */
+/** A calendar entry as long as the treatment. */
 function calendarLink(b: Booking) {
   const stamp = (time: string) =>
     `${b.appointment_date.replaceAll("-", "")}T${time.replace(":", "")}00`;
-  const [h, m] = b.appointment_time.split(":").map(Number);
-  const end = `${String(Math.min(h + 1, 23)).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  // Kept within the day, so a late visit can't end before it starts.
+  const end = fromMinutes(
+    Math.min(toMinutes(b.appointment_time) + b.duration_min, 24 * 60 - 1),
+  );
   const params = new URLSearchParams({
     action: "TEMPLATE",
     text: `Dimera: ${serviceName(b.service)}`,
@@ -84,7 +87,8 @@ function calendarLink(b: Booking) {
   return `https://calendar.google.com/calendar/render?${params}`;
 }
 
-const safeUrl = (url: string) => (/^https?:\/\//.test(url) ? url : "#");
+const safeUrl = (url: string) =>
+  /^(https?:\/\/|tel:|mailto:)/.test(url) ? url : "#";
 
 function render(c: Content) {
   const rows = c.rows ?? [];
@@ -141,7 +145,7 @@ ${c.closing ? `<tr><td style="padding:18px 32px 0">${escape(c.closing)}</td></tr
     c.heading,
     "",
     ...c.paragraphs.flatMap((p) => [p, ""]),
-    ...rows.map(([label, value, href]) => `${label}: ${value}${href ? ` (${href})` : ""}`),
+    ...rows.map(([label, value, href]) => `${label}: ${value}${href?.startsWith("http") ? ` (${href})` : ""}`),
     ...(rows.length ? [""] : []),
     ...(c.button ? [`${c.button.label}: ${c.button.url}`, ""] : []),
     ...links.map((l) => `${l.label}: ${l.url}`),
@@ -161,7 +165,7 @@ export function salonAlertEmail(b: Booking) {
   const rows: Row[] = [
     ["Customer", b.name],
     ["Phone", b.phone, `tel:${phone}`],
-    ["Email", b.email ?? "Not given", b.email ? `mailto:${b.email}` : undefined],
+    ["Email", b.email ?? "Not given", b.email ? `mailto:${encodeURIComponent(b.email).replace("%40", "@")}` : undefined],
     ...bookingRows(b),
     ["Their notes", b.notes || "None"],
   ];

@@ -1,8 +1,12 @@
 export type Placed<T> = { item: T; lane: number; lanes: number };
 
+/** Shortest block that can still show a name, in minutes (one pixel each). */
+export const MIN_BLOCK = 22;
+
 /**
- * Places items that overlap in time side by side. Each group of overlapping
- * items shares the column width equally, as in a calendar app.
+ * Places items that overlap on screen side by side. Very short visits are drawn
+ * taller than they last, so they are placed by the space they take up. Each
+ * group of overlapping items shares the column width equally.
  */
 export function layoutLanes<T extends { start: number; end: number }>(
   items: T[],
@@ -22,15 +26,16 @@ export function layoutLanes<T extends { start: number; end: number }>(
   for (const item of sorted) {
     if (group.length > 0 && item.start >= groupEnd) closeGroup();
     // The first lane whose previous item has already finished.
+    const itemEnd = Math.max(item.end, item.start + MIN_BLOCK);
     let lane = laneEnds.findIndex((end) => end <= item.start);
     if (lane === -1) {
       lane = laneEnds.length;
-      laneEnds.push(item.end);
+      laneEnds.push(itemEnd);
     } else {
-      laneEnds[lane] = item.end;
+      laneEnds[lane] = itemEnd;
     }
     group.push({ item, lane });
-    groupEnd = Math.max(groupEnd, item.end);
+    groupEnd = Math.max(groupEnd, itemEnd);
   }
   closeGroup();
   return placed;

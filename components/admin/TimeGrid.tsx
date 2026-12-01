@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import Link from "next/link";
 import { fromMinutes } from "@/lib/availability";
-import { layoutLanes } from "@/lib/calendar";
+import { layoutLanes, MIN_BLOCK } from "@/lib/calendar";
 
 export type GridEvent = {
   id: string;
@@ -87,7 +87,7 @@ export default function TimeGrid({ columns, from, to, now, minColumn }: Props) {
 
             {layoutLanes(c.events).map(({ item, lane, lanes }) => {
               const top = Math.max(item.start, from) - from;
-              const height = Math.max(Math.min(item.end, to) - Math.max(item.start, from), 22);
+              const height = Math.max(Math.min(item.end, to) - Math.max(item.start, from), MIN_BLOCK);
               return (
                 <Link
                   key={item.id}

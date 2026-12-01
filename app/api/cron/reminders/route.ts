@@ -10,6 +10,9 @@ const same = (a: string, b: string) => {
   );
 };
 
+/** Time for about 40 reminders; any left over are sent by the next run. */
+export const maxDuration = 60;
+
 /** Called once a day by Vercel Cron (see vercel.json) with the CRON_SECRET. */
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET ?? "";

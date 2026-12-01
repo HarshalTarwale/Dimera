@@ -1,7 +1,7 @@
 import "server-only";
 import { getSql } from "@/lib/db";
 import type { Booking, Status } from "@/lib/bookings";
-import { salonToday } from "@/lib/time";
+import { isPastSlot, salonToday } from "@/lib/time";
 import { sendEmail, type SendResult } from "./send";
 import {
   customerEmail,
@@ -72,7 +72,17 @@ export async function emailCustomer(
     await logEvent(b.id, `No ${name} sent: no email address on file`);
     return "this customer has no email address, so please tell them yourself";
   }
-  const message = customerEmail(b, kind, salonToday());
+  const today = salonToday();
+  const started =
+    b.appointment_date < today ||
+    isPastSlot(b.appointment_date, b.appointment_time);
+  // "We look forward to seeing you" makes no sense once the visit has started,
+  // e.g. when the salon records a walk-in or tidies up old requests.
+  if (started && kind !== "received" && kind !== "declined") {
+    await logEvent(b.id, `No ${name} sent: the appointment time has already passed`);
+    return "the appointment time has already passed";
+  }
+  const message = customerEmail(b, kind, today);
   const result: SendResult = await sendEmail({
     to: b.email,
     replyTo: replyTo(),

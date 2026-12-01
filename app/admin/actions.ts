@@ -24,6 +24,7 @@ import {
 import { fromMinutes, toMinutes } from "@/lib/availability";
 import { menuItems, serviceDuration, stylists } from "@/lib/data";
 import { emailCustomer, kindForChange, kindForStatus } from "@/lib/email/notify";
+import { cleanText } from "@/lib/text";
 import { formatShortDate, isRealDate, salonToday } from "@/lib/time";
 
 export type ActionResult = {
@@ -68,7 +69,7 @@ async function clashMessage(
   if (clash)
     return `${stylistName(slot.stylist)} is already booked ${clash.appointment_time}–${fromMinutes(toMinutes(clash.appointment_time) + clash.duration_min)} on ${when} (${clash.name}, ${serviceName(clash.service)}).`;
   if (full)
-    return `Every artisan is already busy between ${slot.appointment_time} and ${fromMinutes(toMinutes(slot.appointment_time) + slot.duration_min)} on ${when}.`;
+    return `There aren't enough free artisans between ${slot.appointment_time} and ${fromMinutes(toMinutes(slot.appointment_time) + slot.duration_min)} on ${when} to cover every booking.`;
   return null;
 }
 
@@ -151,7 +152,7 @@ function readBooking(
 ): BookingInput | { error: string } {
   const text = (key: string) => {
     const value = form.get(key);
-    return typeof value === "string" ? value.trim() : "";
+    return typeof value === "string" ? cleanText(value) : "";
   };
   const input: BookingInput = {
     service: text("service"),
@@ -264,10 +265,19 @@ export async function saveBookingAction(
       const message = `Added by the salon as "${statusLabels[newStatus]}"`;
       const created = await createBooking(input, newStatus, message);
       // A booking made for the customer by phone is confirmed: tell them in writing.
-      if (newStatus === "confirmed") {
-        const booking = await getBooking(created);
-        if (booking) await emailCustomer(booking, "confirmed");
-      }
+      // Nothing after the save may fail: an error would make them add it again.
+      if (newStatus === "confirmed")
+        await emailCustomer(
+          {
+            ...input,
+            id: created,
+            status: newStatus,
+            created_at: new Date().toISOString(),
+            admin_notes: null,
+            source: "salon",
+          },
+          "confirmed",
+        );
       return { id: created };
     }
     const message = describeChanges(current, input);
@@ -278,10 +288,8 @@ export async function saveBookingAction(
       current.appointment_time !== input.appointment_time ||
       current.stylist !== input.stylist ||
       current.service !== input.service;
-    if (current.status === "confirmed" && moved) {
-      const booking = await getBooking(current.id);
-      if (booking) await emailCustomer(booking, "rescheduled");
-    }
+    if (current.status === "confirmed" && moved)
+      await emailCustomer({ ...current, ...input }, "rescheduled");
     return { id: current.id };
   });
 
@@ -297,7 +305,7 @@ export async function saveNotesAction(
 ): Promise<ActionResult> {
   await requireAdmin();
   const value = form.get("admin_notes");
-  const notes = typeof value === "string" ? value.trim() : "";
+  const notes = typeof value === "string" ? cleanText(value) : "";
   if (notes.length > 2000) return { error: "Notes are too long." };
 
   const result = await attempt(async () => {

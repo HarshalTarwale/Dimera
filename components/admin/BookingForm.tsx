@@ -24,9 +24,8 @@ export default function BookingForm({ booking, defaults }: Props) {
     {},
   );
   const service = booking?.service ?? "";
-  const [minutes, setMinutes] = useState(
-    booking?.duration_min ?? (service ? serviceDuration(service) : 60),
-  );
+  // Kept as text so the field can be emptied while typing a new number.
+  const [minutes, setMinutes] = useState(String(booking?.duration_min ?? 60));
   // Once the salon types a length, changing the treatment no longer resets it.
   const lengthEdited = useRef(false);
   const stylist = booking?.stylist ?? defaults?.stylist ?? "any";
@@ -55,7 +54,7 @@ export default function BookingForm({ booking, defaults }: Props) {
             defaultValue={service}
             required
             onChange={(e) => {
-              if (!lengthEdited.current) setMinutes(serviceDuration(e.target.value));
+              if (!lengthEdited.current) setMinutes(String(serviceDuration(e.target.value)));
             }}
           >
             <option value="" disabled>
@@ -112,7 +111,7 @@ export default function BookingForm({ booking, defaults }: Props) {
             value={minutes}
             onChange={(e) => {
               lengthEdited.current = true;
-              setMinutes(Number(e.target.value));
+              setMinutes(e.target.value);
             }}
             required
           />

@@ -1,23 +1,46 @@
 import "server-only";
 import { getSql } from "@/lib/db";
 import {
-  artisanIds,
   checkSlot,
+  freeArtisans,
   toMinutes,
   type Block,
 } from "@/lib/availability";
 
-/** Every booking that holds time on `date`, as blocks. */
-export async function dayBlocks(date: string): Promise<Block[]> {
-  const sql = getSql();
-  const rows = await sql`
-    SELECT stylist, appointment_time, duration_min FROM reservations
-    WHERE appointment_date = ${date}::date
-      AND status IN ('pending', 'confirmed', 'completed')`;
-  return rows.map((r) => {
-    const start = toMinutes(r.appointment_time as string);
-    return { stylist: r.stylist as string, start, end: start + Number(r.duration_min) };
+type Sql = ReturnType<typeof getSql>;
+
+/** Changes whenever any booking holding time on `date` is added, moved or freed. */
+const dayVersion = (sql: Sql, date: string) => sql`
+  SELECT coalesce(md5(string_agg(
+    concat_ws('|', id, stylist, appointment_time, duration_min), ',' ORDER BY id
+  )), '')
+  FROM reservations
+  WHERE appointment_date = ${date}::date
+    AND status IN ('pending', 'confirmed', 'completed')`;
+
+/** Every booking that holds time on `date`, and the version of the day it shows.
+ * One statement, so the bookings and the version are from the same instant. */
+const dayQuery = (sql: Sql, date: string) => sql`
+    SELECT (${dayVersion(sql, date)}) AS version, (
+      SELECT coalesce(json_agg(json_build_object(
+        'stylist', stylist, 'time', appointment_time, 'minutes', duration_min
+      )), '[]'::json)
+      FROM reservations
+      WHERE appointment_date = ${date}::date
+        AND status IN ('pending', 'confirmed', 'completed')
+    ) AS bookings`;
+
+function parseDay([row]: Record<string, unknown>[]) {
+  const bookings = row.bookings as {
+    stylist: string;
+    time: string;
+    minutes: number;
+  }[];
+  const blocks: Block[] = bookings.map((b) => {
+    const start = toMinutes(b.time);
+    return { stylist: b.stylist, start, end: start + b.minutes };
   });
+  return { version: row.version as string, blocks };
 }
 
 export type NewRequest = {
@@ -32,64 +55,74 @@ export type NewRequest = {
   notes: string | null;
 };
 
+/** How long to keep trying while other customers book the same day. */
+const GIVE_UP_AFTER_MS = 8000;
+
 /**
- * Saves a website request only if the time is still free. The check and the
- * insert are one statement, run after taking a lock for that day, so two
- * customers choosing the same slot at the same moment can't both get it.
- * Returns the new booking's id, or null when the slot was taken.
+ * Saves a website request only if the time is still free. Returns the new
+ * booking's id, or null when the slot is taken.
+ *
+ * The day is read and checked, then saved only if it hasn't changed since and
+ * nobody else is saving to it, so two customers choosing the same slot at the
+ * same moment can't both get it. Otherwise the latest day comes back with the
+ * failed save, to be checked again.
+ *
+ * Nobody waits for the lock. In a queue, every save would make everyone behind
+ * it out of date, and each would still use a full turn to find that out.
  */
 export async function insertIfFree(r: NewRequest): Promise<string | null> {
   const sql = getSql();
-  const ids = artisanIds.join(",");
-  const overlap = sql`
-    appointment_date = ${r.date}::date
-    AND status IN ('pending', 'confirmed', 'completed')
-    AND (appointment_date + appointment_time::time)
-        < (${r.date}::date + ${r.time}::time + ${r.minutes}::int * interval '1 minute')
-    AND (appointment_date + appointment_time::time) + duration_min * interval '1 minute'
-        > (${r.date}::date + ${r.time}::time)`;
+  const start = toMinutes(r.time);
 
-  // The lock is its own statement so the insert below gets a fresh snapshot
-  // that already includes whatever the previous holder committed.
-  const [, rows] = await sql.transaction([
-    sql`SELECT pg_advisory_xact_lock(hashtext(${"slots:" + r.date}))`,
-    sql`
-      INSERT INTO reservations
-        (service, stylist, appointment_date, appointment_time, duration_min,
-         name, email, phone, notes)
-      SELECT ${r.service}, ${r.stylist}, ${r.date}::date, ${r.time}, ${r.minutes}::int,
-             ${r.name}, ${r.email}, ${r.phone}, ${r.notes}
-      WHERE (
-        SELECT
-          count(DISTINCT stylist) FILTER (WHERE stylist = ANY(string_to_array(${ids}::text, ',')))
-          + count(*) FILTER (WHERE NOT stylist = ANY(string_to_array(${ids}::text, ',')))
-        FROM reservations WHERE ${overlap}
-      ) < ${artisanIds.length}::int
-      AND (
-        ${r.stylist}::text = 'any'
-        OR NOT EXISTS (SELECT 1 FROM reservations WHERE ${overlap} AND stylist = ${r.stylist}::text)
-      )
-      RETURNING id`,
-  ]);
-  return rows.length > 0 ? (rows[0].id as string) : null;
+  const giveUpAt = Date.now() + GIVE_UP_AFTER_MS;
+  let day = parseDay(await dayQuery(sql, r.date));
+
+  do {
+    const { version, blocks } = day;
+    if (!checkSlot(blocks, r.stylist, start, start + r.minutes).ok) return null;
+
+    // Taking the lock is its own statement, so the insert gets a fresh snapshot
+    // that includes whatever the previous holder committed. The setting passes
+    // the outcome along and lasts only for this transaction.
+    const [, rows, latest] = await sql.transaction([
+      sql`
+        SELECT set_config('dimera.day_locked', CASE
+          WHEN (${dayVersion(sql, r.date)}) = ${version}::text
+          THEN pg_try_advisory_xact_lock(hashtext(${"slots:" + r.date}))::text
+          ELSE 'false' END, true)`,
+      sql`
+        INSERT INTO reservations
+          (service, stylist, appointment_date, appointment_time, duration_min,
+           name, email, phone, notes)
+        SELECT ${r.service}, ${r.stylist}, ${r.date}::date, ${r.time}, ${r.minutes}::int,
+               ${r.name}, ${r.email}, ${r.phone}, ${r.notes}
+        WHERE current_setting('dimera.day_locked') = 'true'
+          AND (${dayVersion(sql, r.date)}) = ${version}::text
+        RETURNING id`,
+      dayQuery(sql, r.date),
+    ]);
+    if (rows.length > 0) return rows[0].id as string;
+    day = parseDay(latest);
+    await new Promise((resolve) => setTimeout(resolve, 10 + Math.random() * 40));
+  } while (Date.now() < giveUpAt);
+  throw new Error(`${r.date} kept changing while a booking was being saved`);
 }
 
-/** For each bookable start time on `date`, which artisans could take `minutes`. */
+/** For each start time on `date`, which artisans could take `minutes`. */
 export async function freeArtisansByTime(
   date: string,
   minutes: number,
   times: readonly string[],
-  isPast: (time: string) => boolean,
-  closes: (time: string) => boolean,
+  isClosed: (time: string) => boolean,
 ) {
-  const blocks = await dayBlocks(date);
-  const result: Record<string, string[]> = {};
-  for (const time of times) {
-    const start = toMinutes(time);
-    result[time] =
-      isPast(time) || closes(time)
-        ? []
-        : checkSlot(blocks, "any", start, start + minutes).free;
-  }
-  return result;
+  const { blocks } = parseDay(await dayQuery(getSql(), date));
+  return Object.fromEntries(
+    times.map((time) => {
+      const start = toMinutes(time);
+      return [
+        time,
+        isClosed(time) ? [] : freeArtisans(blocks, start, start + minutes),
+      ];
+    }),
+  );
 }

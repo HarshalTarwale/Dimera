@@ -2,6 +2,7 @@ import "server-only";
 import { bookingColumns, getSql } from "@/lib/db";
 import { isStatus, type Booking, type Status } from "@/lib/bookings";
 import { checkSlot, toMinutes } from "@/lib/availability";
+import { cleanText, shorten } from "@/lib/text";
 import { addDays, isRealDate, salonToday } from "@/lib/time";
 import { requireAdmin } from "./auth";
 
@@ -29,7 +30,7 @@ export type Filters = {
 export type SearchParams = Record<string, string | string[] | undefined>;
 
 export const firstParam = (value: string | string[] | undefined) =>
-  (Array.isArray(value) ? value[0] : value) ?? "";
+  cleanText((Array.isArray(value) ? value[0] : value) ?? "");
 
 /** A date from the URL, or "" when missing, invalid or absurdly far away. */
 export function dateParam(value: string | string[] | undefined) {
@@ -43,7 +44,7 @@ export function parseFilters(params: SearchParams): Filters {
   const status = firstParam(params.status);
   const page = Number(firstParam(params.page));
   return {
-    q: firstParam(params.q).trim().slice(0, 100),
+    q: shorten(firstParam(params.q), 100),
     status: isStatus(status) ? status : "",
     stylist: firstParam(params.stylist).slice(0, 50),
     from: dateParam(params.from),
@@ -173,8 +174,8 @@ type Slot = Pick<
 
 /**
  * What a booking in this slot would run into: bookings for the same artisan
- * that overlap it, or (for an unnamed or free artisan) a time when everyone is
- * already busy. Bookings that hold time are pending, confirmed and completed.
+ * that overlap it, or other bookings that would be left with nobody to do
+ * them. Bookings that hold time are pending, confirmed and completed.
  */
 export async function findConflicts(slot: Slot, exceptId: string | null) {
   const sql = await adminSql();

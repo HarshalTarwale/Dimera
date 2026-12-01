@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { runsPastClosing } from "@/lib/availability";
+import { bookingWindowDays, runsPastClosing } from "@/lib/availability";
 import { menuItems, serviceDuration, timeSlots } from "@/lib/data";
 import { freeArtisansByTime } from "@/lib/slots";
 import { addDays, isPastSlot, isRealDate, salonToday } from "@/lib/time";
@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   if (
     !isRealDate(date) ||
     date < today ||
-    date > addDays(today, 365) ||
+    date > addDays(today, bookingWindowDays) ||
     !menuItems.some((s) => s.id === service)
   )
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
@@ -25,8 +25,7 @@ export async function GET(request: Request) {
       date,
       minutes,
       timeSlots,
-      (time) => isPastSlot(date, time),
-      (time) => runsPastClosing(time, minutes),
+      (time) => isPastSlot(date, time) || runsPastClosing(time, minutes),
     );
     return NextResponse.json(
       { slots },
