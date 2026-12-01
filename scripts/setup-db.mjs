@@ -34,7 +34,8 @@ await sql`
   ALTER TABLE reservations
     ADD COLUMN IF NOT EXISTS admin_notes text,
     ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'website',
-    ADD COLUMN IF NOT EXISTS reminder_sent_at timestamptz
+    ADD COLUMN IF NOT EXISTS reminder_sent_at timestamptz,
+    ADD COLUMN IF NOT EXISTS duration_min integer NOT NULL DEFAULT 60
 `;
 await sql`
   CREATE INDEX IF NOT EXISTS reservations_status_idx

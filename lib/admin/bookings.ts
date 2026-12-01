@@ -1,6 +1,7 @@
 import "server-only";
 import { bookingColumns, getSql } from "@/lib/db";
 import { isStatus, type Booking, type Status } from "@/lib/bookings";
+import { checkSlot, toMinutes } from "@/lib/availability";
 import { addDays, isRealDate, salonToday } from "@/lib/time";
 import { requireAdmin } from "./auth";
 
@@ -165,23 +166,42 @@ export async function getBooking(id: string) {
   return (row as Booking | undefined) ?? null;
 }
 
-type Slot = Pick<Booking, "stylist" | "appointment_date" | "appointment_time">;
+type Slot = Pick<
+  Booking,
+  "stylist" | "appointment_date" | "appointment_time" | "duration_min"
+>;
 
-/** Confirmed bookings for the same artisan at the same time. */
-export async function findClashes(slot: Slot, exceptId: string | null) {
+/**
+ * What a booking in this slot would run into: bookings for the same artisan
+ * that overlap it, or (for an unnamed or free artisan) a time when everyone is
+ * already busy. Bookings that hold time are pending, confirmed and completed.
+ */
+export async function findConflicts(slot: Slot, exceptId: string | null) {
   const sql = await adminSql();
-  if (slot.stylist === "any") return [];
-  return (await sql`
+  const rows = (await sql`
     SELECT ${columns(sql)} FROM reservations
-    WHERE status = 'confirmed' AND stylist = ${slot.stylist}
-      AND reservations.appointment_date = ${slot.appointment_date}::date
-      AND appointment_time = ${slot.appointment_time}
+    WHERE reservations.appointment_date = ${slot.appointment_date}::date
+      AND status IN ('pending', 'confirmed', 'completed')
       AND (${exceptId}::uuid IS NULL OR id <> ${exceptId}::uuid)`) as Booking[];
+  const start = toMinutes(slot.appointment_time);
+  const check = checkSlot(
+    rows.map((r) => {
+      const from = toMinutes(r.appointment_time);
+      return { id: r.id, stylist: r.stylist, start: from, end: from + r.duration_min };
+    }),
+    slot.stylist,
+    start,
+    start + slot.duration_min,
+  );
+  return {
+    clashes: rows.filter((r) => check.clashes.some((c) => c.id === r.id)),
+    full: check.full,
+  };
 }
 
 export async function getBookingContext(booking: Booking) {
   const sql = await adminSql();
-  const [events, history, clashes] = await Promise.all([
+  const [events, history, conflicts] = await Promise.all([
     sql`
       SELECT id::text AS id, message,
         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
@@ -194,12 +214,12 @@ export async function getBookingContext(booking: Booking) {
           = right(regexp_replace(${booking.phone}::text, '[^0-9]', '', 'g'), 9)
       ORDER BY reservations.appointment_date DESC, appointment_time DESC
       LIMIT 10`,
-    findClashes(booking, booking.id),
+    findConflicts(booking, booking.id),
   ]);
   return {
     events: events as { id: string; message: string; created_at: string }[],
     history: history as Booking[],
-    clashes,
+    conflicts,
   };
 }
 
@@ -281,10 +301,11 @@ export async function createBooking(
   const [row] = await sql`
     WITH created AS (
       INSERT INTO reservations
-        (service, stylist, appointment_date, appointment_time,
+        (service, stylist, appointment_date, appointment_time, duration_min,
          name, email, phone, notes, status, source)
       VALUES
         (${b.service}, ${b.stylist}, ${b.appointment_date}::date, ${b.appointment_time},
+         ${b.duration_min}::int,
          ${b.name}, ${b.email}, ${b.phone}, ${b.notes}, ${status}, 'salon')
       RETURNING id
     )
@@ -304,7 +325,7 @@ export async function updateBooking(
       UPDATE reservations SET
         service = ${b.service}, stylist = ${b.stylist},
         appointment_date = ${b.appointment_date}::date,
-        appointment_time = ${b.appointment_time},
+        appointment_time = ${b.appointment_time}, duration_min = ${b.duration_min}::int,
         name = ${b.name}, email = ${b.email}, phone = ${b.phone}, notes = ${b.notes},
         -- A new time deserves a new reminder.
         reminder_sent_at = CASE

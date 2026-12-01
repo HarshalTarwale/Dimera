@@ -1,10 +1,16 @@
 "use client";
 
-import { startTransition, useActionState } from "react";
+import { startTransition, useActionState, useRef, useState } from "react";
 import Link from "next/link";
 import { saveBookingAction } from "@/app/admin/actions";
 import { serviceName, stylistName, type Booking } from "@/lib/bookings";
-import { menuItems, priceMenu, stylists, timeSlots } from "@/lib/data";
+import {
+  menuItems,
+  priceMenu,
+  serviceDuration,
+  stylists,
+  timeSlots,
+} from "@/lib/data";
 
 type Props = {
   /** The booking to edit, or null to add a new one. */
@@ -18,6 +24,11 @@ export default function BookingForm({ booking, defaults }: Props) {
     {},
   );
   const service = booking?.service ?? "";
+  const [minutes, setMinutes] = useState(
+    booking?.duration_min ?? (service ? serviceDuration(service) : 60),
+  );
+  // Once the salon types a length, changing the treatment no longer resets it.
+  const lengthEdited = useRef(false);
   const stylist = booking?.stylist ?? defaults?.stylist ?? "any";
 
   return (
@@ -39,7 +50,14 @@ export default function BookingForm({ booking, defaults }: Props) {
         <legend>Appointment</legend>
         <label className="adm-field adm-wide">
           <span>Service</span>
-          <select name="service" defaultValue={service} required>
+          <select
+            name="service"
+            defaultValue={service}
+            required
+            onChange={(e) => {
+              if (!lengthEdited.current) setMinutes(serviceDuration(e.target.value));
+            }}
+          >
             <option value="" disabled>
               Choose a service
             </option>
@@ -82,6 +100,22 @@ export default function BookingForm({ booking, defaults }: Props) {
               <option key={time} value={time} />
             ))}
           </datalist>
+        </label>
+        <label className="adm-field">
+          <span>Length (minutes)</span>
+          <input
+            type="number"
+            name="duration_min"
+            min={5}
+            max={600}
+            step={5}
+            value={minutes}
+            onChange={(e) => {
+              lengthEdited.current = true;
+              setMinutes(Number(e.target.value));
+            }}
+            required
+          />
         </label>
         <label className="adm-field">
           <span>Artisan</span>

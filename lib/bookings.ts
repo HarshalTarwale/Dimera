@@ -57,6 +57,8 @@ export type Booking = {
   admin_notes: string | null;
   source: string;
   status: Status;
+  /** How long the visit takes, in minutes. */
+  duration_min: number;
 };
 
 // Fall back to the stored id so old bookings survive menu or staff changes.

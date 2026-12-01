@@ -7,6 +7,7 @@ import ResendEmailButton from "@/components/admin/ResendEmailButton";
 import StatusActions from "@/components/admin/StatusActions";
 import { BookingsTable, StatusBadge } from "@/components/admin/ui";
 import { getBooking, getBookingContext } from "@/lib/admin/bookings";
+import { fromMinutes, toMinutes } from "@/lib/availability";
 import { emailConfigured } from "@/lib/email/send";
 import { kindForStatus } from "@/lib/email/notify";
 import {
@@ -47,16 +48,18 @@ export default async function BookingPage({
   const booking = await getBooking((await params).id);
   if (!booking) notFound();
 
-  const { events, history, clashes } = await getBookingContext(booking);
+  const { events, history, conflicts } = await getBookingContext(booking);
+  const { clashes } = conflicts;
   const options = nextStatuses(
     booking.status,
     booking.appointment_date,
     salonToday(),
   );
   const message = encodeURIComponent(draftMessage(booking));
-  const showClash =
-    clashes.length > 0 &&
-    (booking.status === "pending" || booking.status === "confirmed");
+  const holdsTime =
+    booking.status === "pending" || booking.status === "confirmed";
+  const showClash = holdsTime && clashes.length > 0;
+  const showFull = holdsTime && conflicts.full;
 
   return (
     <>
@@ -67,8 +70,7 @@ export default async function BookingPage({
 
       {showClash && (
         <div className="adm-alert adm-alert-warn">
-          {stylistName(booking.stylist)} also has a confirmed booking at this
-          time:{" "}
+          {stylistName(booking.stylist)} is also booked during this visit:{" "}
           {clashes.map((c, i) => (
             <span key={c.id}>
               {i > 0 && ", "}
@@ -77,6 +79,13 @@ export default async function BookingPage({
               </Link>
             </span>
           ))}
+        </div>
+      )}
+
+      {showFull && (
+        <div className="adm-alert adm-alert-warn">
+          Every artisan is booked at some point during this visit, so no one is
+          free to take it. Move it or change the artisan.
         </div>
       )}
 
@@ -93,7 +102,13 @@ export default async function BookingPage({
                 {booking.appointment_date.slice(0, 4)}
               </dd>
               <dt>Time</dt>
-              <dd>{booking.appointment_time}</dd>
+              <dd>
+                {booking.appointment_time}–
+                {fromMinutes(
+                  toMinutes(booking.appointment_time) + booking.duration_min,
+                )}{" "}
+                ({booking.duration_min} min)
+              </dd>
               <dt>Artisan</dt>
               <dd>{stylistName(booking.stylist)}</dd>
               <dt>Customer notes</dt>

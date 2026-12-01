@@ -6,7 +6,7 @@ import { requireAdmin, signIn, signOut } from "@/lib/admin/auth";
 import {
   changeStatus,
   createBooking,
-  findClashes,
+  findConflicts,
   getBooking,
   removeBooking,
   saveAdminNotes,
@@ -21,7 +21,8 @@ import {
   stylistName,
   type Booking,
 } from "@/lib/bookings";
-import { menuItems, stylists } from "@/lib/data";
+import { fromMinutes, toMinutes } from "@/lib/availability";
+import { menuItems, serviceDuration, stylists } from "@/lib/data";
 import { emailCustomer, kindForChange, kindForStatus } from "@/lib/email/notify";
 import { formatShortDate, isRealDate, salonToday } from "@/lib/time";
 
@@ -53,14 +54,22 @@ async function attempt(work: () => Promise<Outcome>): Promise<Outcome> {
 
 const refreshAdmin = () => revalidatePath("/admin", "layout");
 
+/** A sentence about what the slot would run into, or null when it is free. */
 async function clashMessage(
-  slot: Pick<Booking, "stylist" | "appointment_date" | "appointment_time">,
+  slot: Pick<
+    Booking,
+    "stylist" | "appointment_date" | "appointment_time" | "duration_min"
+  >,
   id: string | null,
 ) {
-  const [clash] = await findClashes(slot, id);
-  return clash
-    ? `${stylistName(slot.stylist)} already has a confirmed booking at ${slot.appointment_time} on ${formatShortDate(slot.appointment_date)} (${clash.name}, ${serviceName(clash.service)}).`
-    : null;
+  const { clashes, full } = await findConflicts(slot, id);
+  const when = formatShortDate(slot.appointment_date);
+  const [clash] = clashes;
+  if (clash)
+    return `${stylistName(slot.stylist)} is already booked ${clash.appointment_time}–${fromMinutes(toMinutes(clash.appointment_time) + clash.duration_min)} on ${when} (${clash.name}, ${serviceName(clash.service)}).`;
+  if (full)
+    return `Every artisan is already busy between ${slot.appointment_time} and ${fromMinutes(toMinutes(slot.appointment_time) + slot.duration_min)} on ${when}.`;
+  return null;
 }
 
 // ---------- Sign in / out ----------
@@ -107,7 +116,9 @@ export async function setStatusAction(
       };
     if (!nextStatuses(from, booking.appointment_date, salonToday()).includes(to))
       return { error: "That change isn't possible for this booking." };
-    if (to === "confirmed" && force !== true) {
+    // Confirming, or bringing a closed booking back, takes the artisan's time again.
+    const holds = (status: string) => status === "pending" || status === "confirmed";
+    if ((to === "confirmed" || (to === "pending" && !holds(from))) && force !== true) {
       const clash = await clashMessage(booking, booking.id);
       if (clash) return { clash };
     }
@@ -151,7 +162,14 @@ function readBooking(
     email: text("email") || null,
     phone: text("phone"),
     notes: text("notes") || null,
+    duration_min: 0,
   };
+
+  const length = text("duration_min");
+  if (length === "") input.duration_min = serviceDuration(input.service);
+  else if (/^\d{1,3}$/.test(length) && Number(length) >= 5 && Number(length) <= 600)
+    input.duration_min = Number(length);
+  else return { error: "The length must be between 5 and 600 minutes." };
 
   // A service or artisan since removed from the site may stay on its booking.
   if (
@@ -204,6 +222,8 @@ function describeChanges(before: Booking, after: BookingInput) {
     before.phone !== after.phone
   )
     changes.push("Customer details updated");
+  if (before.duration_min !== after.duration_min)
+    changes.push(`Length: ${before.duration_min} → ${after.duration_min} min`);
   if (before.notes !== after.notes) changes.push("Customer notes updated");
   return changes.join(" · ");
 }
@@ -227,10 +247,15 @@ export async function saveBookingAction(
     const status = current?.status ?? newStatus;
     const slotChanged =
       !current ||
+      current.duration_min !== input.duration_min ||
       current.stylist !== input.stylist ||
       current.appointment_date !== input.appointment_date ||
       current.appointment_time !== input.appointment_time;
-    if (status === "confirmed" && slotChanged && form.get("force") !== "yes") {
+    if (
+      (status === "confirmed" || status === "pending") &&
+      slotChanged &&
+      form.get("force") !== "yes"
+    ) {
       const clash = await clashMessage(input, current?.id ?? null);
       if (clash) return { clash };
     }

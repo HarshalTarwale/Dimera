@@ -27,6 +27,22 @@ that changes `scripts/setup-db.mjs`.
   way when adding more: layouts alone don't protect data.
 - Booking statuses and the allowed moves between them are in `lib/bookings.ts`.
 
+## Double-booking protection
+
+- Each treatment has a length (`serviceMinutes` in `lib/data.ts`) and the salon
+  closes at `salonCloses`. **Both are provisional: confirm them with the salon.**
+- A booking holds its artisan's time while it is new, confirmed or completed.
+  Cancelled, declined and no-show bookings free it.
+- Customers only see free times, and only free artisans. A request for a named
+  artisan is refused if they overlap another booking. "No preference" requests
+  are refused once every artisan is committed.
+- The check and the save are one database statement under a per-day lock
+  (`insertIfFree` in `lib/slots.ts`), so simultaneous requests can't both win.
+  The same rule is in `checkSlot` (`lib/availability.ts`); change them together.
+- The dashboard can still deliberately double-book: it warns, and "Save anyway"
+  overrides. Overlaps are outlined in red on the calendar.
+- Run `npm run db:setup` before deploying: it adds the `duration_min` column.
+
 ## Emails
 
 Sent through [Resend](https://resend.com), using the settings in `.env.example`.

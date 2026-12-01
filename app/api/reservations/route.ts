@@ -1,7 +1,8 @@
 import { after, NextResponse } from "next/server";
-import { menuItems, stylists, timeSlots } from "@/lib/data";
-import { getSql } from "@/lib/db";
+import { runsPastClosing } from "@/lib/availability";
+import { menuItems, serviceDuration, stylists, timeSlots } from "@/lib/data";
 import { notifyNewRequest } from "@/lib/email/notify";
+import { insertIfFree } from "@/lib/slots";
 import { isPastSlot, isRealDate, salonToday } from "@/lib/time";
 
 type Reservation = {
@@ -28,6 +29,8 @@ function validate(body: Partial<Reservation>): string | null {
     return "Please choose a valid time.";
   if (isPastSlot(body.appointment_date, body.appointment_time))
     return "That time has already passed today. Please choose a later one.";
+  if (runsPastClosing(body.appointment_time, serviceDuration(body.service!)))
+    return "That treatment would run past closing time. Please choose an earlier time.";
   const name = body.name?.trim();
   if (!name || name.length > 100) return "Please enter your name.";
   if (!body.email || body.email.length > 254 || !emailPattern.test(body.email))
@@ -51,20 +54,34 @@ export async function POST(request: Request) {
   if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
   try {
-    const sql = getSql();
-    const [row] = await sql`
-      INSERT INTO reservations
-        (service, stylist, appointment_date, appointment_time, name, email, phone, notes)
-      VALUES
-        (${body.service}, ${body.stylist}, ${body.appointment_date}, ${body.appointment_time},
-         ${body.name!.trim()}, ${body.email}, ${body.phone!.trim()}, ${body.notes?.trim() || null})
-      RETURNING id
-    `;
+    const minutes = serviceDuration(body.service!);
+    const id = await insertIfFree({
+      service: body.service!,
+      stylist: body.stylist!,
+      date: body.appointment_date!,
+      time: body.appointment_time!,
+      minutes,
+      name: body.name!.trim(),
+      email: body.email!,
+      phone: body.phone!.trim(),
+      notes: body.notes?.trim() || null,
+    });
+    if (!id)
+      return NextResponse.json(
+        {
+          error:
+            body.stylist === "any"
+              ? "Sorry, that time has just been taken. Please choose another time."
+              : "Sorry, that artisan is no longer free at that time. Please choose another time or artisan.",
+          code: "slot_taken",
+        },
+        { status: 409 },
+      );
     // Email after the customer has their answer: a slow mail service must not
     // delay, or fail, a booking that is already saved.
     after(() =>
       notifyNewRequest({
-        id: row.id,
+        id,
         created_at: new Date().toISOString(),
         service: body.service!,
         stylist: body.stylist!,
@@ -77,9 +94,10 @@ export async function POST(request: Request) {
         admin_notes: null,
         source: "website",
         status: "pending",
+        duration_min: minutes,
       }).catch((error) => console.error("[reservation] email step failed", error)),
     );
-    return NextResponse.json({ ok: true, id: row.id }, { status: 201 });
+    return NextResponse.json({ ok: true, id }, { status: 201 });
   } catch (error) {
     console.error("[reservation] could not save", error);
     return NextResponse.json(
