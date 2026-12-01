@@ -1,36 +1,60 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Dimera
 
-## Getting Started
+Website, booking requests and admin dashboard for the Dimera salon (Next.js and
+Neon Postgres).
 
-First, run the development server:
+## Setup
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Run `npm install`.
+2. Copy `.env.example` to `.env.local` and fill in every value.
+3. Run `npm run db:setup` to create or upgrade the database. It keeps existing
+   bookings and is safe to run again.
+4. Run `npm run dev`. The site is at http://localhost:3000 and the dashboard is
+   at http://localhost:3000/admin.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Deploying
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Add the same variables to the hosting project (e.g. Vercel). Run
+`npm run db:setup` against the production database **before** deploying code
+that changes `scripts/setup-db.mjs`.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Admin dashboard
 
-## Learn More
+- The salon shares one password, `ADMIN_PASSWORD`. Changing it, or
+  `SESSION_SECRET`, signs everyone out. Sessions last 7 days.
+- Five failed sign-ins from one address block it for 15 minutes.
+- Every query in `lib/admin/bookings.ts` checks the session itself. Keep it that
+  way when adding more: layouts alone don't protect data.
+- Booking statuses and the allowed moves between them are in `lib/bookings.ts`.
 
-To learn more about Next.js, take a look at the following resources:
+## Double-booking protection
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- Each treatment has a length (`serviceMinutes` in `lib/data.ts`) and the salon
+  closes at `salonCloses`. **Both are provisional: confirm them with the salon.**
+- A booking holds its artisan's time while it is new, confirmed or completed.
+  Cancelled, declined and no-show bookings free it.
+- Customers only see free times, and only free artisans. A request is refused
+  if its artisan overlaps another booking, or if it would leave a "No
+  preference" visit with nobody free for all of it. The rule is `checkSlot` in
+  `lib/availability.ts`.
+- A request is saved only if the day hasn't changed since it was checked, while
+  holding a per-day lock (`insertIfFree` in `lib/slots.ts`), so simultaneous
+  requests can't both win. Others retry rather than queue for the lock.
+- The dashboard can still deliberately double-book: it warns, and "Save anyway"
+  overrides. Overlaps are outlined in red on the calendar.
+- Run `npm run db:setup` before deploying: it adds the `duration_min` column.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Emails
 
-## Deploy on Vercel
+Sent through [Resend](https://resend.com), using the settings in `.env.example`.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **New website booking:** an alert to `ADMIN_NOTIFY_EMAIL` (replying writes to the
+  customer) and a "request received" email to the customer.
+- **Confirm, decline, cancel or reschedule in the dashboard:** the customer is
+  emailed. Undoing a mistake (e.g. completed back to confirmed) sends nothing.
+- **Reminder:** `/api/cron/reminders` runs daily at 08:00 Dubai time (see
+  `vercel.json`) and emails customers with a confirmed appointment tomorrow, or
+  later today. It needs `CRON_SECRET`; Vercel sends it automatically.
+- Every email, or failure, is listed in the booking's history. If email is down,
+  bookings still save and the dashboard shows a banner.
+- Without `RESEND_API_KEY` and `EMAIL_FROM` nothing is sent.

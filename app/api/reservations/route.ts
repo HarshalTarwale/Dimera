@@ -1,73 +1,109 @@
-import { NextResponse } from "next/server";
-import { menuItems, stylists, timeSlots } from "@/lib/data";
-import { getSql } from "@/lib/db";
-import { isPastSlot, salonToday } from "@/lib/time";
+import { after, NextResponse } from "next/server";
+import { bookingWindowDays, runsPastClosing } from "@/lib/availability";
+import { menuItems, serviceDuration, stylists, timeSlots } from "@/lib/data";
+import { notifyNewRequest } from "@/lib/email/notify";
+import { insertIfFree } from "@/lib/slots";
+import { cleanText } from "@/lib/text";
+import { addDays, isPastSlot, isRealDate, salonToday } from "@/lib/time";
 
-type Reservation = {
-  service: string;
-  stylist: string;
-  appointment_date: string;
-  appointment_time: string;
-  name: string;
-  email: string;
-  phone: string;
-  notes?: string;
-};
+const fields = [
+  "service",
+  "stylist",
+  "appointment_date",
+  "appointment_time",
+  "name",
+  "email",
+  "phone",
+  "notes",
+] as const;
+
+type Reservation = Record<(typeof fields)[number], string>;
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
-/** True for a real calendar date (rejects 2030-99-99, 2030-02-31). */
-function isRealDate(value: string) {
-  if (!datePattern.test(value)) return false;
-  const d = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+/** Reads the request as tidy text, or null if it isn't what the form sends. */
+function parse(body: unknown): Reservation | null {
+  if (typeof body !== "object" || body === null) return null;
+  const input = body as Record<string, unknown>;
+  const result = {} as Reservation;
+  for (const field of fields) {
+    const value = input[field] ?? "";
+    if (typeof value !== "string") return null;
+    result[field] = cleanText(value);
+  }
+  return result;
 }
 
-function validate(body: Partial<Reservation>): string | null {
-  if (!menuItems.some((s) => s.id === body.service)) return "Please choose a service.";
-  if (!stylists.some((s) => s.id === body.stylist)) return "Please choose an artisan.";
-  if (!body.appointment_date || !isRealDate(body.appointment_date))
-    return "Please choose a valid date.";
-  if (body.appointment_date < salonToday())
+function validate(r: Reservation): string | null {
+  if (!menuItems.some((s) => s.id === r.service)) return "Please choose a service.";
+  if (!stylists.some((s) => s.id === r.stylist)) return "Please choose an artisan.";
+  if (!isRealDate(r.appointment_date)) return "Please choose a valid date.";
+  const today = salonToday();
+  if (r.appointment_date < today)
     return "Please choose a date that is not in the past.";
-  if (!body.appointment_time || !timeSlots.includes(body.appointment_time))
-    return "Please choose a valid time.";
-  if (isPastSlot(body.appointment_date, body.appointment_time))
+  if (r.appointment_date > addDays(today, bookingWindowDays))
+    return "Please choose a date within the next year.";
+  if (!timeSlots.includes(r.appointment_time)) return "Please choose a valid time.";
+  if (isPastSlot(r.appointment_date, r.appointment_time))
     return "That time has already passed today. Please choose a later one.";
-  const name = body.name?.trim();
-  if (!name || name.length > 100) return "Please enter your name.";
-  if (!body.email || body.email.length > 254 || !emailPattern.test(body.email))
+  if (runsPastClosing(r.appointment_time, serviceDuration(r.service)))
+    return "That treatment would run past closing time. Please choose an earlier time.";
+  if (!r.name || r.name.length > 100) return "Please enter your name.";
+  if (r.email.length > 254 || !emailPattern.test(r.email))
     return "Please enter a valid email.";
-  const phone = body.phone?.trim();
-  if (!phone || phone.length > 40 || phone.replace(/\D/g, "").length < 7)
+  if (r.phone.length > 40 || r.phone.replace(/\D/g, "").length < 7)
     return "Please enter your phone number.";
-  if ((body.notes?.length ?? 0) > 1000) return "Notes are too long.";
+  if (r.notes.length > 1000) return "Notes are too long.";
   return null;
 }
 
 export async function POST(request: Request) {
-  let body: Partial<Reservation>;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
-  }
+  const r = parse(await request.json().catch(() => null));
+  if (!r) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
 
-  const problem = validate(body);
+  const problem = validate(r);
   if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
   try {
-    const sql = getSql();
-    const [row] = await sql`
-      INSERT INTO reservations
-        (service, stylist, appointment_date, appointment_time, name, email, phone, notes)
-      VALUES
-        (${body.service}, ${body.stylist}, ${body.appointment_date}, ${body.appointment_time},
-         ${body.name!.trim()}, ${body.email}, ${body.phone!.trim()}, ${body.notes?.trim() || null})
-      RETURNING id
-    `;
-    return NextResponse.json({ ok: true, id: row.id }, { status: 201 });
+    const minutes = serviceDuration(r.service);
+    const notes = r.notes || null;
+    const id = await insertIfFree({
+      service: r.service,
+      stylist: r.stylist,
+      date: r.appointment_date,
+      time: r.appointment_time,
+      minutes,
+      name: r.name,
+      email: r.email,
+      phone: r.phone,
+      notes,
+    });
+    if (!id)
+      return NextResponse.json(
+        {
+          error:
+            r.stylist === "any"
+              ? "Sorry, that time has just been taken. Please choose another time."
+              : "Sorry, that artisan is no longer free at that time. Please choose another time or artisan.",
+          code: "slot_taken",
+        },
+        { status: 409 },
+      );
+    // Email after the customer has their answer: a slow mail service must not
+    // delay, or fail, a booking that is already saved.
+    after(() =>
+      notifyNewRequest({
+        ...r,
+        id,
+        created_at: new Date().toISOString(),
+        notes,
+        admin_notes: null,
+        source: "website",
+        status: "pending",
+        duration_min: minutes,
+      }).catch((error) => console.error("[reservation] email step failed", error)),
+    );
+    return NextResponse.json({ ok: true, id }, { status: 201 });
   } catch (error) {
     console.error("[reservation] could not save", error);
     return NextResponse.json(

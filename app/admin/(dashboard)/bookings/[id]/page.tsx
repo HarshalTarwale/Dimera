@@ -1,0 +1,231 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import DeleteButton from "@/components/admin/DeleteButton";
+import NotesForm from "@/components/admin/NotesForm";
+import ResendEmailButton from "@/components/admin/ResendEmailButton";
+import StatusActions from "@/components/admin/StatusActions";
+import { BookingsTable, StatusBadge } from "@/components/admin/ui";
+import { getBooking, getBookingContext } from "@/lib/admin/bookings";
+import { fromMinutes, toMinutes } from "@/lib/availability";
+import { emailConfigured } from "@/lib/email/send";
+import { kindForStatus } from "@/lib/email/notify";
+import {
+  canDelete,
+  nextStatuses,
+  serviceName,
+  stylistName,
+  whatsappNumber,
+  type Booking,
+} from "@/lib/bookings";
+import { formatDate, formatTimestamp, salonToday } from "@/lib/time";
+
+export const metadata: Metadata = { title: "Booking" };
+
+/** A ready-to-send message that matches where the booking stands. */
+function draftMessage(b: Booking) {
+  const visit = `${serviceName(b.service)} on ${formatDate(b.appointment_date)} at ${b.appointment_time}`;
+  const hello = `Hello ${b.name.split(" ")[0]}, this is Dimera.`;
+  switch (b.status) {
+    case "pending":
+      return `${hello} Thank you for your request for ${visit}.`;
+    case "confirmed":
+      return `${hello} Your appointment is confirmed: ${visit}. We look forward to seeing you.`;
+    case "declined":
+      return `${hello} Unfortunately we can't offer ${visit}. Would another time suit you?`;
+    case "cancelled":
+      return `${hello} Your appointment for ${visit} has been cancelled.`;
+    default:
+      return hello;
+  }
+}
+
+export default async function BookingPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const booking = await getBooking((await params).id);
+  if (!booking) notFound();
+
+  const { events, history, conflicts } = await getBookingContext(booking);
+  const { clashes } = conflicts;
+  const options = nextStatuses(
+    booking.status,
+    booking.appointment_date,
+    salonToday(),
+  );
+  const message = encodeURIComponent(draftMessage(booking));
+  const holdsTime =
+    booking.status === "pending" || booking.status === "confirmed";
+  const showClash = holdsTime && clashes.length > 0;
+  const showFull = holdsTime && conflicts.full;
+
+  return (
+    <>
+      <div className="adm-row">
+        <h1 className="adm-title">{booking.name}</h1>
+        <StatusBadge status={booking.status} />
+      </div>
+
+      {showClash && (
+        <div className="adm-alert adm-alert-warn">
+          {stylistName(booking.stylist)} is also booked during this visit:{" "}
+          {clashes.map((c, i) => (
+            <span key={c.id}>
+              {i > 0 && ", "}
+              <Link href={`/admin/bookings/${c.id}`} className="adm-link">
+                {c.name} ({serviceName(c.service)})
+              </Link>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {showFull && (
+        <div className="adm-alert adm-alert-warn">
+          There aren&rsquo;t enough free artisans to cover this visit and every
+          booking around it. Move one of them or change its artisan.
+        </div>
+      )}
+
+      <div className="adm-columns">
+        <div className="adm-list">
+          <section className="adm-card">
+            <h2 className="adm-heading">Appointment</h2>
+            <dl className="adm-details">
+              <dt>Service</dt>
+              <dd>{serviceName(booking.service)}</dd>
+              <dt>Date</dt>
+              <dd>
+                {formatDate(booking.appointment_date)}{" "}
+                {booking.appointment_date.slice(0, 4)}
+              </dd>
+              <dt>Time</dt>
+              <dd>
+                {booking.appointment_time}–
+                {fromMinutes(
+                  toMinutes(booking.appointment_time) + booking.duration_min,
+                )}{" "}
+                ({booking.duration_min} min)
+              </dd>
+              <dt>Artisan</dt>
+              <dd>{stylistName(booking.stylist)}</dd>
+              <dt>Customer notes</dt>
+              <dd className="adm-prewrap">{booking.notes || "None"}</dd>
+            </dl>
+            <StatusActions
+              id={booking.id}
+              status={booking.status}
+              options={options}
+            />
+            <div className="adm-actions">
+              <Link href={`/admin/bookings/${booking.id}/edit`} className="adm-btn">
+                Edit or reschedule
+              </Link>
+              <Link
+                href={`/admin/calendar?date=${booking.appointment_date}`}
+                className="adm-btn"
+              >
+                See that day
+              </Link>
+            </div>
+          </section>
+
+          <section className="adm-card">
+            <h2 className="adm-heading">Customer</h2>
+            <dl className="adm-details">
+              <dt>Phone</dt>
+              <dd>{booking.phone}</dd>
+              <dt>Email</dt>
+              <dd>{booking.email || "Not given"}</dd>
+            </dl>
+            <p className="adm-muted">
+              {emailConfigured()
+                ? "Customers are emailed automatically when you confirm, decline, cancel or reschedule, and the day before. Every email appears in the history."
+                : "Email is not set up yet, so customers are not emailed. WhatsApp and Email below open a message for you to send yourself."}
+            </p>
+            <div className="adm-actions">
+              <a
+                href={`https://wa.me/${whatsappNumber(booking.phone)}?text=${message}`}
+                target="_blank"
+                rel="noreferrer"
+                className="adm-btn"
+              >
+                WhatsApp
+              </a>
+              <a
+                href={`tel:${booking.phone.replace(/[^\d+]/g, "")}`}
+                className="adm-btn"
+              >
+                Call
+              </a>
+              {booking.email && emailConfigured() && kindForStatus(booking.status) && (
+                <ResendEmailButton id={booking.id} />
+              )}
+              {booking.email && (
+                <a
+                  href={`mailto:${encodeURIComponent(booking.email)}?subject=${encodeURIComponent("Your Dimera appointment")}&body=${message}`}
+                  className="adm-btn"
+                >
+                  Email
+                </a>
+              )}
+            </div>
+          </section>
+        </div>
+
+        <div className="adm-list">
+          <section className="adm-card">
+            <h2 className="adm-heading">Private notes</h2>
+            <NotesForm
+              key={booking.id}
+              id={booking.id}
+              notes={booking.admin_notes}
+            />
+          </section>
+
+          <section className="adm-card">
+            <h2 className="adm-heading">History</h2>
+            <ol className="adm-timeline">
+              {events.map((event) => (
+                <li key={event.id}>
+                  {event.message}
+                  <span className="adm-sub">
+                    {formatTimestamp(event.created_at)}
+                  </span>
+                </li>
+              ))}
+              {booking.source === "website" && (
+                <li>
+                  Requested on the website
+                  <span className="adm-sub">
+                    {formatTimestamp(booking.created_at)}
+                  </span>
+                </li>
+              )}
+            </ol>
+          </section>
+
+          {canDelete(booking.status) && (
+            <section className="adm-card">
+              <h2 className="adm-heading">Delete</h2>
+              <p className="adm-muted">
+                For spam, or when a customer asks for their details to be
+                removed.
+              </p>
+              <DeleteButton id={booking.id} />
+            </section>
+          )}
+        </div>
+      </div>
+
+      {history.length > 0 && (
+        <section>
+          <h2 className="adm-heading">Other bookings from this number</h2>
+          <BookingsTable rows={history} />
+        </section>
+      )}
+    </>
+  );
+}

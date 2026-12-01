@@ -9,7 +9,8 @@ import {
 } from "react";
 import Image from "next/image";
 import { menuItems, priceMenu, stylists, timeSlots } from "@/lib/data";
-import { formatDate, isPastSlot, salonToday } from "@/lib/time";
+import { bookingWindowDays } from "@/lib/availability";
+import { addDays, formatDate, isPastSlot, salonToday } from "@/lib/time";
 import { Check, ChevronLeft, ChevronRight, X } from "./icons";
 import Price from "./Price";
 
@@ -88,6 +89,17 @@ export default function BookingDrawer({
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [seenOpen, setSeenOpen] = useState(openCount);
+  // Free artisans for each start time on the chosen day; null until known.
+  const [slots, setSlots] = useState<Record<string, string[]> | null>(null);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const slotRequest = useRef(0);
+  // Which opening of the drawer is showing, so a slow reply to an earlier one
+  // can't change it.
+  const currentOpen = useRef(openCount);
+  useEffect(() => {
+    currentOpen.current = openCount;
+    slotRequest.current++;
+  }, [openCount]);
   const panelRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -100,6 +112,8 @@ export default function BookingDrawer({
     setSubmitting(false);
     setDone(false);
     setError(null);
+    setSlots(null);
+    setSlotsLoading(false);
   }
 
   useEffect(() => {
@@ -128,7 +142,35 @@ export default function BookingDrawer({
     setForm((f) => ({ ...f, [key]: value }));
   const touch = (key: keyof Form) => setTouched((t) => ({ ...t, [key]: true }));
 
-  const setDate = (date: string) =>
+  /** Asks which times are really free. If it can't, every time stays
+   * selectable and the server still refuses a clash when sending. */
+  const loadSlots = async (date: string, service: string) => {
+    const request = ++slotRequest.current;
+    setSlots(null);
+    setSlotsLoading(true);
+    try {
+      const res = await fetch(
+        `/api/availability?date=${encodeURIComponent(date)}&service=${encodeURIComponent(service)}`,
+      );
+      if (!res.ok) throw new Error("unavailable");
+      const data: { slots: Record<string, string[]> } = await res.json();
+      if (request !== slotRequest.current) return;
+      setSlots(data.slots);
+      // Let go of a time, or an artisan, that is no longer free.
+      setForm((f) => {
+        const free = data.slots[f.appointment_time];
+        if (!free) return f;
+        if (free.length === 0) return { ...f, appointment_time: "" };
+        return free.includes(f.stylist) ? f : { ...f, stylist: "any" };
+      });
+    } catch {
+      if (request === slotRequest.current) setSlots(null);
+    } finally {
+      if (request === slotRequest.current) setSlotsLoading(false);
+    }
+  };
+
+  const setDate = (date: string) => {
     setForm((f) => ({
       ...f,
       appointment_date: date,
@@ -138,6 +180,30 @@ export default function BookingDrawer({
           ? ""
           : f.appointment_time,
     }));
+    if (date) loadSlots(date, form.service);
+    else setSlots(null);
+  };
+
+  const pickTime = (time: string) =>
+    setForm((f) => {
+      const free = slots?.[time];
+      return {
+        ...f,
+        appointment_time: time,
+        // An artisan who is busy at this time can't stay selected.
+        stylist:
+          f.stylist !== "any" && free && !free.includes(f.stylist)
+            ? "any"
+            : f.stylist,
+      };
+    });
+
+  const goNext = () => {
+    // The treatment may have changed, and with it how long the visit takes.
+    if (step === 0 && form.appointment_date)
+      loadSlots(form.appointment_date, form.service);
+    setStep((s) => s + 1);
+  };
 
   const emailInvalid = !!form.email && !emailPattern.test(form.email);
   const phoneInvalid = !!form.phone && !isValidPhone(form.phone);
@@ -148,7 +214,9 @@ export default function BookingDrawer({
       : step === 1
         ? !!form.appointment_date &&
           form.appointment_date >= salonToday() &&
-          !!form.appointment_time
+          form.appointment_date <= addDays(salonToday(), bookingWindowDays) &&
+          !!form.appointment_time &&
+          !slotsLoading
         : step === 2
           ? !!form.stylist
           : step === 3 &&
@@ -159,6 +227,8 @@ export default function BookingDrawer({
             !phoneInvalid;
 
   const submit = async () => {
+    const opened = openCount;
+    const stillOpen = () => currentOpen.current === opened;
     setSubmitting(true);
     try {
       const res = await fetch("/api/reservations", {
@@ -168,15 +238,23 @@ export default function BookingDrawer({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
+        if (!stillOpen()) return;
+        if (res.status === 409) {
+          // Someone else took it: back to the times, with fresh availability.
+          setStep(1);
+          setForm((f) => ({ ...f, appointment_time: "" }));
+          loadSlots(form.appointment_date, form.service);
+        }
         throw new Error(data?.error || "Please try again in a moment.");
       }
-      setDone(true);
+      if (stillOpen()) setDone(true);
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Please try again in a moment.",
-      );
+      if (stillOpen())
+        setError(
+          e instanceof Error ? e.message : "Please try again in a moment.",
+        );
     } finally {
-      setSubmitting(false);
+      if (stillOpen()) setSubmitting(false);
     }
   };
 
@@ -381,6 +459,7 @@ export default function BookingDrawer({
                       type="date"
                       value={form.appointment_date}
                       min={salonToday()}
+                      max={addDays(salonToday(), bookingWindowDays)}
                       onChange={(e) => setDate(e.target.value)}
                       className="field-input"
                     />
@@ -391,20 +470,34 @@ export default function BookingDrawer({
                     </legend>
                     {!form.appointment_date && (
                       <p className="mt-2 font-body text-xs font-light text-muted-foreground">
-                        Choose a date first to see preferred times. These times are not live availability.
+                        Choose a date first to see which times are free.
                       </p>
                     )}
+                    {!!form.appointment_date && slotsLoading && (
+                      <p role="status" className="mt-2 font-body text-xs font-light text-muted-foreground">
+                        Checking availability…
+                      </p>
+                    )}
+                    {!!form.appointment_date &&
+                      !slotsLoading &&
+                      !!slots &&
+                      timeSlots.every((t) => !slots[t]?.length) && (
+                        <p role="status" className="mt-2 font-body text-xs font-light text-muted-foreground">
+                          Sorry, we are fully booked on this day. Please try another date.
+                        </p>
+                      )}
                     <div className="mt-3 grid grid-cols-3 gap-2">
                       {timeSlots.map((time) => {
                         const past =
                           !!form.appointment_date &&
                           isPastSlot(form.appointment_date, time);
                         const selected = form.appointment_time === time;
+                        const full = !!slots && !past && !slots[time]?.length;
                         return (
                           <button
                             key={time}
-                            onClick={() => set("appointment_time", time)}
-                            disabled={!form.appointment_date || past}
+                            onClick={() => pickTime(time)}
+                            disabled={!form.appointment_date || past || full || slotsLoading}
                             aria-pressed={selected}
                             className={`border py-3 font-body text-sm transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-35 ${
                               selected
@@ -413,6 +506,11 @@ export default function BookingDrawer({
                             }`}
                           >
                             {time}
+                            {full && (
+                              <span className="block text-[9px] uppercase tracking-luxe">
+                                Full
+                              </span>
+                            )}
                           </button>
                         );
                       })}
@@ -423,7 +521,15 @@ export default function BookingDrawer({
 
               {step === 2 && (
                 <div className="grid grid-cols-1 gap-2">
-                  {stylists.map((s) => {
+                  {stylists
+                    .filter(
+                      (s) =>
+                        s.id === "any" ||
+                        !slots ||
+                        !form.appointment_time ||
+                        slots[form.appointment_time]?.includes(s.id),
+                    )
+                    .map((s) => {
                     const selected = form.stylist === s.id;
                     return (
                       <button
@@ -541,7 +647,7 @@ export default function BookingDrawer({
               </button>
               {step < 3 ? (
                 <button
-                  onClick={() => setStep((s) => s + 1)}
+                  onClick={goNext}
                   disabled={!canContinue}
                   className="flex min-h-11 items-center gap-1 bg-foreground px-7 py-3 font-body text-[11px] uppercase tracking-luxe text-background transition-opacity disabled:cursor-not-allowed disabled:opacity-30"
                 >

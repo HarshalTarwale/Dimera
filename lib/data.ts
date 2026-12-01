@@ -301,3 +301,51 @@ export const contact: {
 };
 
 export const ease = [0.16, 1, 0.3, 1] as const;
+
+/** How long each treatment takes, in minutes. PROVISIONAL: the salon must confirm
+ * these. They decide which times can be booked, so a wrong value either blocks
+ * good slots or allows overlaps. Anything not listed falls back to 60. */
+export const serviceMinutes: Record<string, number> = {
+  "pedicure-basic": 45,
+  "pedicure-spa": 60,
+  "pedicure-gel": 75,
+  "pedicure-jacuzzi-gel": 90,
+  "manicure-no-polish": 30,
+  "manicure-hard-gel": 75,
+  "manicure-extension-gel": 120,
+  "extension-refill": 90,
+  "gel-removal": 30,
+  "nail-design": 30,
+  "nail-ombre": 30,
+  "nail-cat-eye": 30,
+  "lash-extensions": 120,
+  "lash-volume": 150,
+  "lash-lamination": 60,
+  "brow-lamination": 45,
+  "lash-removal": 30,
+  "lash-brow-lamination": 90,
+  "threading-eyebrow": 15,
+  "threading-upper-lip": 10,
+  "threading-full-face": 30,
+  "hair-cut-blow-dry": 60,
+  "hair-style": 60,
+  "hair-color": 150,
+  "hair-keratin": 180,
+  "wash-blow-dry": 45,
+  "wash-blow-haircut": 75,
+  "wash-blow-style": 75,
+  "haircut-blow-style": 90,
+  "wax-body": 45,
+  "wax-underarm": 15,
+  "wax-half-leg": 30,
+  "wax-full-leg": 45,
+  "wax-full-bikini": 30,
+  "wax-full-body": 120,
+  "wax-full-body-bikini": 150,
+  "wax-upper-lip": 10,
+};
+
+export const serviceDuration = (id: string) => serviceMinutes[id] ?? 60;
+
+/** When the salon closes (24h). PROVISIONAL, from the "10:00 — 10:00" hours. */
+export const salonCloses = "22:00";

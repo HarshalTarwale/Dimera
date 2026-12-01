@@ -1,4 +1,4 @@
-// One-time (safe to re-run) database setup: npm run db:setup
+// Database setup and upgrades (safe to re-run): npm run db:setup
 import { neon } from "@neondatabase/serverless";
 
 if (!process.env.DATABASE_URL) {
@@ -28,5 +28,43 @@ await sql`
   ON reservations (appointment_date, appointment_time)
 `;
 
+// Admin dashboard. Phone and walk-in bookings may not have an email.
+await sql`ALTER TABLE reservations ALTER COLUMN email DROP NOT NULL`;
+await sql`
+  ALTER TABLE reservations
+    ADD COLUMN IF NOT EXISTS admin_notes text,
+    ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'website',
+    ADD COLUMN IF NOT EXISTS reminder_sent_at timestamptz,
+    ADD COLUMN IF NOT EXISTS duration_min integer NOT NULL DEFAULT 60
+`;
+await sql`
+  CREATE INDEX IF NOT EXISTS reservations_status_idx
+  ON reservations (status, created_at)
+`;
+await sql`
+  CREATE TABLE IF NOT EXISTS reservation_events (
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    reservation_id uuid NOT NULL REFERENCES reservations (id) ON DELETE CASCADE,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    message        text NOT NULL
+  )
+`;
+await sql`
+  CREATE INDEX IF NOT EXISTS reservation_events_reservation_idx
+  ON reservation_events (reservation_id, created_at)
+`;
+// Failed admin sign-ins, used to slow down password guessing.
+await sql`
+  CREATE TABLE IF NOT EXISTS admin_login_attempts (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    client     text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )
+`;
+await sql`
+  CREATE INDEX IF NOT EXISTS admin_login_attempts_client_idx
+  ON admin_login_attempts (client, created_at)
+`;
+
 const [{ count }] = await sql`SELECT count(*)::int AS count FROM reservations`;
-console.log(`reservations table is ready (${count} rows).`);
+console.log(`Database is ready (${count} reservations).`);
