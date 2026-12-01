@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { menuItems, stylists, timeSlots } from "@/lib/data";
 import { getSql } from "@/lib/db";
-import { isPastSlot, salonToday } from "@/lib/time";
+import { notifyNewRequest } from "@/lib/email/notify";
+import { isPastSlot, isRealDate, salonToday } from "@/lib/time";
 
 type Reservation = {
   service: string;
@@ -15,14 +16,6 @@ type Reservation = {
 };
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-
-/** True for a real calendar date (rejects 2030-99-99, 2030-02-31). */
-function isRealDate(value: string) {
-  if (!datePattern.test(value)) return false;
-  const d = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
-}
 
 function validate(body: Partial<Reservation>): string | null {
   if (!menuItems.some((s) => s.id === body.service)) return "Please choose a service.";
@@ -67,6 +60,25 @@ export async function POST(request: Request) {
          ${body.name!.trim()}, ${body.email}, ${body.phone!.trim()}, ${body.notes?.trim() || null})
       RETURNING id
     `;
+    // Email after the customer has their answer: a slow mail service must not
+    // delay, or fail, a booking that is already saved.
+    after(() =>
+      notifyNewRequest({
+        id: row.id,
+        created_at: new Date().toISOString(),
+        service: body.service!,
+        stylist: body.stylist!,
+        appointment_date: body.appointment_date!,
+        appointment_time: body.appointment_time!,
+        name: body.name!.trim(),
+        email: body.email!,
+        phone: body.phone!.trim(),
+        notes: body.notes?.trim() || null,
+        admin_notes: null,
+        source: "website",
+        status: "pending",
+      }).catch((error) => console.error("[reservation] email step failed", error)),
+    );
     return NextResponse.json({ ok: true, id: row.id }, { status: 201 });
   } catch (error) {
     console.error("[reservation] could not save", error);
