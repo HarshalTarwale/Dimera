@@ -144,7 +144,7 @@ ${
 ${c.closing ? `<tr><td style="padding:18px 32px 0">${escape(c.closing)}</td></tr>` : ""}
 <tr><td style="padding:28px 32px 28px;font-size:13px;color:#5d554c">${
     c.salonFooter
-      ? `Dimera Beauty Salon<br>${contact.address.map(escape).join("<br>")}<br>${escape(contact.hours.join(" · "))}`
+      ? `Dimera Beauty Salon<br>${contact.address.map(escape).join("<br>")}<br>${escape(contact.hours.join(" · "))}<br>${escape(contact.phone)}`
       : "Dimera booking alert"
   }</td></tr>
 </table></td></tr></table></body></html>`;
@@ -162,7 +162,7 @@ ${c.closing ? `<tr><td style="padding:18px 32px 0">${escape(c.closing)}</td></tr
     ...(links.length ? [""] : []),
     ...(c.closing ? [c.closing, ""] : []),
     ...(c.salonFooter
-      ? ["Dimera Beauty Salon", ...contact.address, contact.hours.join(" · ")]
+      ? ["Dimera Beauty Salon", ...contact.address, contact.hours.join(" · "), contact.phone]
       : []),
   ].join("\n");
 

@@ -298,9 +298,9 @@ export const contact: {
   address: string[];
   mapsUrl: string;
   hours: string[];
-  /** Hidden until the salon's number is confirmed; set both to show it. */
-  phone?: string;
-  phoneHref?: string;
+  /** The salon's number, as customers read it, and as a tel: link. */
+  phone: string;
+  phoneHref: string;
   instagram: string;
   instagramUrl: string;
 } = {
@@ -308,6 +308,8 @@ export const contact: {
   mapsUrl:
     "https://www.google.com/maps/search/?api=1&query=Al+Abeir+Shop+6+Jumeirah+Village+Circle+Dubai",
   hours: ["Mon — Sat · 10:00 — 10:00", "Sunday · By appointment"],
+  phone: "+971 50 390 0886",
+  phoneHref: "tel:+971503900886",
   instagram: "@dimera.beauty",
   instagramUrl: "https://www.instagram.com/dimera.beauty",
 };

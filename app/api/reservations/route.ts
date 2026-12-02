@@ -101,6 +101,9 @@ export async function POST(request: Request) {
         source: "website",
         status: "pending",
         duration_min: minutes,
+        payment_amount: null,
+        payment_method: null,
+        paid_on: null,
       }).catch((error) => console.error("[reservation] email step failed", error)),
     );
     return NextResponse.json({ ok: true, id }, { status: 201 });

@@ -4,9 +4,10 @@ import { notFound } from "next/navigation";
 import DeleteButton from "@/components/admin/DeleteButton";
 import AssignControl from "@/components/admin/AssignControl";
 import NotesForm from "@/components/admin/NotesForm";
+import PaymentForm from "@/components/admin/PaymentForm";
 import ResendEmailButton from "@/components/admin/ResendEmailButton";
 import StatusActions from "@/components/admin/StatusActions";
-import { BookingsTable, StatusBadge } from "@/components/admin/ui";
+import { BookingsTable, PaymentBadge, StatusBadge } from "@/components/admin/ui";
 import { getBooking, getBookingContext } from "@/lib/admin/bookings";
 import { fromMinutes, toMinutes } from "@/lib/availability";
 import { emailConfigured } from "@/lib/email/send";
@@ -21,7 +22,15 @@ import {
   whatsappNumber,
   type Booking,
 } from "@/lib/bookings";
-import { formatDate, formatTimestamp, salonToday } from "@/lib/time";
+import {
+  canTakePayment,
+  formatAed,
+  listPrice,
+  methodLabels,
+  visitHasHappened,
+  type PaymentMethod,
+} from "@/lib/payments";
+import { formatDate, formatShortDate, formatTimestamp, salonToday } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Booking" };
 
@@ -144,6 +153,48 @@ export default async function BookingPage({
                 See that day
               </Link>
             </div>
+          </section>
+
+          <section className="adm-card" id="payment">
+            <div className="adm-row">
+              <h2 className="adm-heading">Payment</h2>
+              <PaymentBadge b={booking} />
+            </div>
+            {booking.payment_amount !== null && (
+              <p>
+                {booking.payment_method === "waived"
+                  ? "Marked as no charge"
+                  : `Collected ${formatAed(booking.payment_amount)} by ${(methodLabels[booking.payment_method as PaymentMethod] ?? booking.payment_method ?? "").toLowerCase()}`}
+                {booking.paid_on && ` on ${formatShortDate(booking.paid_on)}`}
+              </p>
+            )}
+            {canTakePayment(booking.status) ? (
+              <PaymentForm
+                id={booking.id}
+                current={
+                  booking.payment_amount !== null && booking.payment_method && booking.paid_on
+                    ? {
+                        amount: booking.payment_amount,
+                        method: booking.payment_method,
+                        paid_on: booking.paid_on,
+                      }
+                    : null
+                }
+                suggested={listPrice(booking.service).suggested}
+                hint={listPrice(booking.service).hint}
+                today={salonToday()}
+                canComplete={
+                  booking.status === "confirmed" &&
+                  visitHasHappened(booking.appointment_date, booking.appointment_time)
+                }
+              />
+            ) : (
+              <p className="adm-muted">
+                {booking.status === "pending"
+                  ? "Payments can be recorded once the booking is confirmed."
+                  : "Payments can't be recorded for a cancelled or declined booking."}
+              </p>
+            )}
           </section>
 
           <section className="adm-card">

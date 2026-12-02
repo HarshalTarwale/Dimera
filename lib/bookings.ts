@@ -59,6 +59,11 @@ export type Booking = {
   status: Status;
   /** How long the visit takes, in minutes. */
   duration_min: number;
+  /** AED collected for the visit, e.g. "150.00"; null until a payment is recorded. */
+  payment_amount: string | null;
+  payment_method: string | null;
+  /** The day the money was collected, YYYY-MM-DD. */
+  paid_on: string | null;
 };
 
 // Fall back to the stored id so old bookings survive menu or staff changes.

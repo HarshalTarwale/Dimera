@@ -29,15 +29,10 @@ import {
   formatShortDate,
   salonNow,
   salonToday,
+  weekStart,
 } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Calendar" };
-
-/** The Monday of the week containing `date`. */
-function weekStart(date: string) {
-  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-  return addDays(date, -((weekday + 6) % 7));
-}
 
 const statusOrder: Status[] = ["pending", "confirmed", "completed", "no_show"];
 

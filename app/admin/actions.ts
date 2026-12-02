@@ -26,6 +26,17 @@ import {
 import { fromMinutes, toMinutes } from "@/lib/availability";
 import { menuItems, serviceDuration, stylists, team } from "@/lib/data";
 import { emailCustomer, kindForChange, kindForStatus } from "@/lib/email/notify";
+import {
+  clearPayment,
+  savePayment,
+} from "@/lib/admin/payments";
+import {
+  canTakePayment,
+  formatAed,
+  isMethod,
+  methodLabels,
+  parseAmount,
+} from "@/lib/payments";
 import { cleanText } from "@/lib/text";
 import { formatShortDate, isRealDate, salonToday } from "@/lib/time";
 
@@ -121,6 +132,15 @@ export async function setStatusAction(
       };
     if (!nextStatuses(from, booking.appointment_date, salonToday()).includes(to))
       return { error: "That change isn't possible for this booking." };
+    // A recorded payment must be removed (and refunded, if needed) first, so the
+    // takings never include money for a visit that didn't happen.
+    if (
+      booking.payment_amount !== null &&
+      (to === "cancelled" || to === "declined" || to === "pending")
+    )
+      return {
+        error: `${formatAed(booking.payment_amount)} is recorded as collected for this booking. Remove the payment first (refund the customer if needed).`,
+      };
     // The customer's confirmation names who they will see.
     if (to === "confirmed" && !isAssigned(booking.stylist))
       return { error: NEEDS_PERSON };
@@ -285,6 +305,9 @@ export async function saveBookingAction(
             created_at: new Date().toISOString(),
             admin_notes: null,
             source: "salon",
+            payment_amount: null,
+            payment_method: null,
+            paid_on: null,
           },
           "confirmed",
         );
@@ -416,5 +439,102 @@ export async function assignAction(
   });
 
   if (!result.clash) refreshAdmin();
+  return result;
+}
+
+// ---------- Payments ----------
+
+const sameAmount = (a: string | null, b: string) =>
+  (a === null && b === "") || (a !== null && b !== "" && Number(a) === Number(b));
+
+/**
+ * Records, or changes, the payment collected for a visit. `expected` is the
+ * amount the page showed ("" for none), so a stale page can't overwrite a
+ * newer record.
+ */
+export async function recordPaymentAction(
+  id: string,
+  expected: string,
+  _previous: ActionResult,
+  form: FormData,
+): Promise<ActionResult> {
+  await requireAdmin();
+  const text = (key: string) => {
+    const value = form.get(key);
+    return typeof value === "string" ? cleanText(value) : "";
+  };
+
+  const method = text("method");
+  if (!isMethod(method)) return { error: "Please choose how it was paid." };
+  // "No charge" collects nothing but takes the visit off the unpaid list.
+  const amount = method === "waived" ? "0.00" : parseAmount(text("amount"));
+  if (amount === null)
+    return {
+      error:
+        "Please enter the amount collected, e.g. 150 or 150.50 (up to AED 100,000).",
+    };
+  if (method !== "waived" && Number(amount) === 0)
+    return { error: "Please enter an amount above zero, or choose No charge." };
+
+  const paidOn = text("paid_on") || salonToday();
+  if (!isRealDate(paidOn) || paidOn < "2000-01-01")
+    return { error: "Please choose the date it was collected." };
+  if (paidOn > salonToday())
+    return { error: "The collection date can't be in the future." };
+
+  const result = await attempt(async () => {
+    const booking = await getBooking(String(id));
+    if (!booking) return { error: GONE };
+    if (!canTakePayment(booking.status))
+      return { error: "Payments can be recorded once the booking is confirmed." };
+    if (!sameAmount(booking.payment_amount, String(expected)))
+      return {
+        error: "This payment was just changed elsewhere. The page has been refreshed.",
+      };
+
+    const had = booking.payment_amount !== null;
+    const label =
+      method === "waived"
+        ? "No charge"
+        : `${formatAed(amount)} (${methodLabels[method].toLowerCase()})`;
+    const message = had
+      ? `Payment changed: ${formatAed(booking.payment_amount)} → ${label}`
+      : `Payment recorded: ${label}`;
+    if (!(await savePayment(booking.id, booking.payment_amount, { amount, method, paid_on: paidOn }, message)))
+      return { error: "This payment was just changed elsewhere. Please check it again." };
+
+    // Taking payment for a visit that has happened closes it.
+    if (
+      form.get("complete") === "yes" &&
+      booking.status === "confirmed" &&
+      nextStatuses("confirmed", booking.appointment_date, salonToday()).includes("completed")
+    )
+      await changeStatus(booking.id, "confirmed", "completed", "Confirmed → Completed");
+    return { ok: true };
+  });
+
+  refreshAdmin();
+  return result;
+}
+
+export async function removePaymentAction(
+  id: string,
+  expected: string,
+): Promise<ActionResult> {
+  await requireAdmin();
+  const result = await attempt(async () => {
+    const booking = await getBooking(String(id));
+    if (!booking) return { error: GONE };
+    if (booking.payment_amount === null || !sameAmount(booking.payment_amount, String(expected)))
+      return { error: "This payment was just changed elsewhere. The page has been refreshed." };
+    const was =
+      booking.payment_method === "waived"
+        ? "no charge"
+        : `${formatAed(booking.payment_amount)}, ${(methodLabels[booking.payment_method as keyof typeof methodLabels] ?? booking.payment_method ?? "").toLowerCase()}`;
+    return (await clearPayment(booking.id, booking.payment_amount, `Payment record removed (was ${was})`))
+      ? { ok: true }
+      : { error: "This payment was just changed elsewhere. Please check it again." };
+  });
+  refreshAdmin();
   return result;
 }

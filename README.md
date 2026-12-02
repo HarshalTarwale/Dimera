@@ -27,6 +27,23 @@ that changes `scripts/setup-db.mjs`.
   way when adding more: layouts alone don't protect data.
 - Booking statuses and the allowed moves between them are in `lib/bookings.ts`.
 
+## Payments
+
+- Admin → **Payments**. Staff record what was collected for a visit: the amount
+  in AED, how it was paid (cash, card, bank transfer, other, or "No charge") and
+  the day it was collected. It is stored on the booking (`payment_amount`,
+  `payment_method`, `paid_on`).
+- The page shows collected today, this week and in the chosen month, a split by
+  payment method, the visits **awaiting payment** (confirmed or completed, already
+  happened, nothing recorded) and a month list with a total and CSV export.
+- Menu prices are ranges or "from" prices, so the amount is always typed in; a
+  single list price is suggested.
+- Recording a payment for a confirmed visit that has happened can also mark it
+  completed (ticked by default).
+- A paid booking cannot be cancelled, declined or sent back to a request until
+  its payment is removed (refund the customer first), and cannot be deleted.
+- Needs `npm run db:setup` (adds three columns; safe to repeat).
+
 ## Team assignment
 
 - The team is `stylists` in `lib/data.ts` (Joy, Alexi, Monzour). Add or rename

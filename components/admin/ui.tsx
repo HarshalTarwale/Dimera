@@ -7,6 +7,7 @@ import {
   type Booking,
   type Status,
 } from "@/lib/bookings";
+import { formatAed, isAwaitingPayment } from "@/lib/payments";
 import { formatShortDate } from "@/lib/time";
 
 export function StatusBadge({ status }: { status: Status }) {
@@ -26,6 +27,21 @@ export function Assignee({ id }: { id: string }) {
   );
 }
 
+/** Whether the money has been collected, for visits that took place. */
+export function PaymentBadge({ b }: { b: Booking }) {
+  if (b.payment_amount !== null)
+    return b.payment_method === "waived" ? (
+      <span className="adm-badge adm-badge-cancelled">No charge</span>
+    ) : (
+      <span className="adm-badge adm-badge-confirmed">
+        Paid {formatAed(b.payment_amount)}
+      </span>
+    );
+  if (isAwaitingPayment(b))
+    return <span className="adm-badge adm-badge-pending">Awaiting payment</span>;
+  return <span className="adm-muted">–</span>;
+}
+
 export function BookingsTable({ rows }: { rows: Booking[] }) {
   return (
     <div className="adm-table-wrap">
@@ -37,6 +53,7 @@ export function BookingsTable({ rows }: { rows: Booking[] }) {
             <th>Service</th>
             <th>Assigned to</th>
             <th>Status</th>
+            <th>Payment</th>
           </tr>
         </thead>
         <tbody>
@@ -57,6 +74,9 @@ export function BookingsTable({ rows }: { rows: Booking[] }) {
               </td>
               <td data-label="Status">
                 <StatusBadge status={b.status} />
+              </td>
+              <td data-label="Payment">
+                <PaymentBadge b={b} />
               </td>
             </tr>
           ))}

@@ -44,6 +44,8 @@
 }
 
 .adm-nav-link {
+  /* Keeps hidden screen-reader text inside the scrolling bar, not beyond the page edge. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -900,5 +902,94 @@
 
   .adm-ev-who::before {
     content: none;
+  }
+}
+
+/* ---------- Payments ---------- */
+
+.adm-stat-warn {
+  border-color: #c98a00;
+  background: #fdf1d8;
+}
+
+.adm-stat-warn:hover {
+  border-color: #6b4700;
+}
+
+.adm-month {
+  min-width: 140px;
+  text-align: center;
+  font-weight: 500;
+}
+
+.adm-gap {
+  margin-bottom: 12px;
+}
+
+.adm-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.adm-table tfoot th {
+  border-top: 2px solid var(--adm-line);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.adm-methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.adm-methods li {
+  display: grid;
+  gap: 1px;
+  min-width: 150px;
+  padding: 10px 14px;
+  border: 1px solid var(--adm-line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.adm-methods li > span:first-child {
+  color: var(--soft-ink);
+  font-size: 13px;
+}
+
+.adm-pay-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.adm-pay-wide {
+  grid-column: 1 / -1;
+}
+
+.adm-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.adm-check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--ink);
+}
+
+@media (max-width: 820px) {
+  .adm-pay-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .adm-table td.adm-num {
+    text-align: left;
   }
 }
