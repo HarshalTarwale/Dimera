@@ -264,13 +264,25 @@ export const testimonials = [
   },
 ];
 
+/** The team. "any" isn't a person: it means no one has been chosen yet. */
 export const stylists = [
   { id: "any", name: "No Preference", role: "First available artisan" },
-  { id: "amira", name: "Amira", role: "Master Lash & Nail Artist" },
-  { id: "leila", name: "Leila", role: "Hair Color Specialist" },
-  { id: "yasmin", name: "Yasmin", role: "Precision Cut & Stylist" },
-  { id: "noor", name: "Noor", role: "Spa & Pedicure Ritualist" },
+  { id: "joy", name: "Joy", role: "Dimera team" },
+  { id: "alexi", name: "Alexi", role: "Dimera team" },
+  { id: "monzour", name: "Monzour", role: "Dimera team" },
 ];
+
+/** The people who can be given a booking. */
+export const team = stylists.filter((s) => s.id !== "any");
+
+/** Earlier placeholder names. Old bookings may still carry them, so they stay
+ * readable, but nobody can be assigned to them. */
+export const formerTeam: Record<string, string> = {
+  amira: "Amira",
+  leila: "Leila",
+  yasmin: "Yasmin",
+  noor: "Noor",
+};
 
 export const timeSlots = [
   "10:00",

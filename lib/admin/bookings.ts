@@ -340,6 +340,24 @@ export async function updateBooking(
   return rows.length > 0;
 }
 
+/** False when the booking is gone or was assigned to someone else meanwhile. */
+export async function assignBooking(
+  id: string,
+  from: string,
+  to: string,
+  message: string,
+) {
+  const sql = await adminSql();
+  const rows = await sql`
+    WITH changed AS (
+      UPDATE reservations SET stylist = ${to}
+      WHERE id = ${id}::uuid AND stylist = ${from} RETURNING id
+    )
+    INSERT INTO reservation_events (reservation_id, message)
+    SELECT id, ${message}::text FROM changed RETURNING reservation_id`;
+  return rows.length > 0;
+}
+
 export async function saveAdminNotes(id: string, notes: string | null) {
   const sql = await adminSql();
   const rows = await sql`

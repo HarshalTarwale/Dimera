@@ -27,6 +27,24 @@ that changes `scripts/setup-db.mjs`.
   way when adding more: layouts alone don't protect data.
 - Booking statuses and the allowed moves between them are in `lib/bookings.ts`.
 
+## Team assignment
+
+- The team is `stylists` in `lib/data.ts` (Joy, Alexi, Monzour). Add or rename
+  people there: booking capacity follows the list.
+- Every booking is "assigned to" a team member, or "Unassigned". A customer who
+  picks a person is assigned to them; "No preference" arrives unassigned.
+- The dashboard assigns from the Overview (new requests), the booking page, and
+  the new/edit booking form. It warns if that person is already busy.
+- **Confirming needs a named person**, so the customer's confirmation always
+  says who they will see. Pending requests may stay unassigned.
+- Reassigning a confirmed booking emails the customer the new details. Every
+  assignment is recorded in the booking's history.
+- The assignee shows on the calendar, in the Bookings list and CSV, and in
+  every customer email.
+- Old bookings made under the former placeholder names show as "Amira
+  (former)" etc. (`formerTeam`) and just need someone assigned.
+- No database change: the existing `stylist` column holds the person.
+
 ## Double-booking protection
 
 - Each treatment has a length (`serviceMinutes` in `lib/data.ts`) and the salon

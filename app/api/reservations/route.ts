@@ -107,7 +107,13 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("[reservation] could not save", error);
     return NextResponse.json(
-      { error: "We couldn't save your reservation. Please try again in a moment." },
+      {
+        error: "We couldn't save your reservation. Please try again in a moment.",
+        // While developing, say what actually went wrong. Never in production.
+        ...(process.env.NODE_ENV === "development" && {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      },
       { status: 500 },
     );
   }

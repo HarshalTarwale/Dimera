@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { requireAdmin, signIn, signOut } from "@/lib/admin/auth";
 import {
+  assignBooking,
   changeStatus,
   createBooking,
   findConflicts,
@@ -14,15 +15,16 @@ import {
   type BookingInput,
 } from "@/lib/admin/bookings";
 import {
+  assigneeName,
+  isAssigned,
   isStatus,
   nextStatuses,
   serviceName,
   statusLabels,
-  stylistName,
   type Booking,
 } from "@/lib/bookings";
 import { fromMinutes, toMinutes } from "@/lib/availability";
-import { menuItems, serviceDuration, stylists } from "@/lib/data";
+import { menuItems, serviceDuration, stylists, team } from "@/lib/data";
 import { emailCustomer, kindForChange, kindForStatus } from "@/lib/email/notify";
 import { cleanText } from "@/lib/text";
 import { formatShortDate, isRealDate, salonToday } from "@/lib/time";
@@ -40,6 +42,8 @@ export type ActionResult = {
 type Outcome = ActionResult & { id?: string };
 
 const GONE = "This booking no longer exists. Please refresh the page.";
+const NEEDS_PERSON =
+  "Please choose which team member will do this booking before confirming it.";
 const FAILED = "That could not be saved. Please try again in a moment.";
 
 /** Runs a change, turning unexpected failures into a message the salon can act on. */
@@ -67,9 +71,9 @@ async function clashMessage(
   const when = formatShortDate(slot.appointment_date);
   const [clash] = clashes;
   if (clash)
-    return `${stylistName(slot.stylist)} is already booked ${clash.appointment_time}–${fromMinutes(toMinutes(clash.appointment_time) + clash.duration_min)} on ${when} (${clash.name}, ${serviceName(clash.service)}).`;
+    return `${assigneeName(slot.stylist)} is already booked ${clash.appointment_time}–${fromMinutes(toMinutes(clash.appointment_time) + clash.duration_min)} on ${when} (${clash.name}, ${serviceName(clash.service)}).`;
   if (full)
-    return `There aren't enough free artisans between ${slot.appointment_time} and ${fromMinutes(toMinutes(slot.appointment_time) + slot.duration_min)} on ${when} to cover every booking.`;
+    return `There aren't enough free team members between ${slot.appointment_time} and ${fromMinutes(toMinutes(slot.appointment_time) + slot.duration_min)} on ${when} to cover every booking.`;
   return null;
 }
 
@@ -117,6 +121,9 @@ export async function setStatusAction(
       };
     if (!nextStatuses(from, booking.appointment_date, salonToday()).includes(to))
       return { error: "That change isn't possible for this booking." };
+    // The customer's confirmation names who they will see.
+    if (to === "confirmed" && !isAssigned(booking.stylist))
+      return { error: NEEDS_PERSON };
     // Confirming, or bringing a closed booking back, takes the artisan's time again.
     const holds = (status: string) => status === "pending" || status === "confirmed";
     if ((to === "confirmed" || (to === "pending" && !holds(from))) && force !== true) {
@@ -182,7 +189,7 @@ function readBooking(
     input.stylist !== current?.stylist &&
     !stylists.some((s) => s.id === input.stylist)
   )
-    return { error: "Please choose an artisan." };
+    return { error: "Please choose a team member." };
   // Past dates are allowed so the salon can record walk-ins afterwards.
   if (
     !isRealDate(input.appointment_date) ||
@@ -211,7 +218,7 @@ function describeChanges(before: Booking, after: BookingInput) {
     changes.push(`Rescheduled: ${slot(before)} → ${slot(after)}`);
   if (before.stylist !== after.stylist)
     changes.push(
-      `Artisan: ${stylistName(before.stylist)} → ${stylistName(after.stylist)}`,
+      `Assigned to: ${assigneeName(before.stylist)} → ${assigneeName(after.stylist)}`,
     );
   if (before.service !== after.service)
     changes.push(
@@ -246,6 +253,9 @@ export async function saveBookingAction(
 
     const newStatus = form.get("status") === "pending" ? "pending" : "confirmed";
     const status = current?.status ?? newStatus;
+    // A confirmed booking always has someone to do it.
+    if (status === "confirmed" && !isAssigned(input.stylist))
+      return { error: NEEDS_PERSON };
     const slotChanged =
       !current ||
       current.duration_min !== input.duration_min ||
@@ -346,5 +356,65 @@ export async function resendEmailAction(id: string): Promise<ActionResult> {
       : { ok: true };
   });
   refreshAdmin();
+  return result;
+}
+
+/**
+ * Gives a booking to a team member (or, for a new request, takes it back).
+ * `from` is who the page showed, so a stale page can't overwrite a newer choice.
+ */
+export async function assignAction(
+  id: string,
+  from: string,
+  to: string,
+  force: boolean,
+): Promise<ActionResult> {
+  await requireAdmin();
+  if (typeof from !== "string" || typeof to !== "string")
+    return { error: "Please choose a team member." };
+
+  const result = await attempt(async () => {
+    const booking = await getBooking(String(id));
+    if (!booking) return { error: GONE };
+    // Anyone can be un-assigned only while the request is still new.
+    const allowed =
+      team.some((t) => t.id === to) ||
+      (to === "any" && booking.status === "pending");
+    if (!allowed) return { error: "Please choose a team member." };
+    if (booking.stylist !== from)
+      return {
+        error: `This booking is now with ${assigneeName(booking.stylist)}. The page has been refreshed.`,
+      };
+    if (to === from) return { ok: true };
+
+    // Only bookings that hold time can clash.
+    const holds = booking.status === "pending" || booking.status === "confirmed";
+    if (holds && to !== "any" && force !== true) {
+      const clash = await clashMessage({ ...booking, stylist: to }, booking.id);
+      if (clash) return { clash };
+    }
+
+    const message =
+      from === "any"
+        ? `Assigned to ${assigneeName(to)}`
+        : to === "any"
+          ? `Taken off ${assigneeName(from)}, now unassigned`
+          : `Reassigned: ${assigneeName(from)} → ${assigneeName(to)}`;
+    if (!(await assignBooking(booking.id, from, to, message)))
+      return { error: "This booking was just changed elsewhere. Please check it again." };
+
+    // A confirmed customer has been told who they'd see: tell them of a change.
+    if (booking.status === "confirmed" && to !== "any") {
+      const problem = await emailCustomer({ ...booking, stylist: to }, "rescheduled");
+      if (problem)
+        return {
+          ok: true,
+          notice: `Assigned, but the customer was not emailed about the change: ${problem}.`,
+        };
+    }
+    return { ok: true };
+  });
+
+  if (!result.clash) refreshAdmin();
   return result;
 }

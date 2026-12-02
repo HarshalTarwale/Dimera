@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import DeleteButton from "@/components/admin/DeleteButton";
+import AssignControl from "@/components/admin/AssignControl";
 import NotesForm from "@/components/admin/NotesForm";
 import ResendEmailButton from "@/components/admin/ResendEmailButton";
 import StatusActions from "@/components/admin/StatusActions";
@@ -14,7 +15,9 @@ import {
   canDelete,
   nextStatuses,
   serviceName,
-  stylistName,
+  assigneeChoices,
+  assigneeName,
+  isAssigned,
   whatsappNumber,
   type Booking,
 } from "@/lib/bookings";
@@ -24,7 +27,7 @@ export const metadata: Metadata = { title: "Booking" };
 
 /** A ready-to-send message that matches where the booking stands. */
 function draftMessage(b: Booking) {
-  const visit = `${serviceName(b.service)} on ${formatDate(b.appointment_date)} at ${b.appointment_time}`;
+  const visit = `${serviceName(b.service)}${isAssigned(b.stylist) ? ` with ${assigneeName(b.stylist)}` : ""} on ${formatDate(b.appointment_date)} at ${b.appointment_time}`;
   const hello = `Hello ${b.name.split(" ")[0]}, this is Dimera.`;
   switch (b.status) {
     case "pending":
@@ -70,7 +73,7 @@ export default async function BookingPage({
 
       {showClash && (
         <div className="adm-alert adm-alert-warn">
-          {stylistName(booking.stylist)} is also booked during this visit:{" "}
+          {assigneeName(booking.stylist)} is also booked during this visit:{" "}
           {clashes.map((c, i) => (
             <span key={c.id}>
               {i > 0 && ", "}
@@ -84,8 +87,9 @@ export default async function BookingPage({
 
       {showFull && (
         <div className="adm-alert adm-alert-warn">
-          There aren&rsquo;t enough free artisans to cover this visit and every
-          booking around it. Move one of them or change its artisan.
+          There aren&rsquo;t enough free team members to cover this visit and
+          every booking around it. Move one of them or change who it is
+          assigned to.
         </div>
       )}
 
@@ -109,8 +113,17 @@ export default async function BookingPage({
                 )}{" "}
                 ({booking.duration_min} min)
               </dd>
-              <dt>Artisan</dt>
-              <dd>{stylistName(booking.stylist)}</dd>
+              <dt>Assigned to</dt>
+              <dd>
+                <AssignControl
+                  id={booking.id}
+                  current={booking.stylist}
+                  currentLabel={assigneeName(booking.stylist)}
+                  canUnassign={booking.status === "pending"}
+                  team={assigneeChoices(false)}
+                  compact
+                />
+              </dd>
               <dt>Customer notes</dt>
               <dd className="adm-prewrap">{booking.notes || "None"}</dd>
             </dl>
@@ -118,6 +131,7 @@ export default async function BookingPage({
               id={booking.id}
               status={booking.status}
               options={options}
+              canConfirm={isAssigned(booking.stylist)}
             />
             <div className="adm-actions">
               <Link href={`/admin/bookings/${booking.id}/edit`} className="adm-btn">

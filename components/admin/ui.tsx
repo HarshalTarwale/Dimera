@@ -2,7 +2,8 @@ import Link from "next/link";
 import {
   serviceName,
   statusLabels,
-  stylistName,
+  assigneeName,
+  isAssigned,
   type Booking,
   type Status,
 } from "@/lib/bookings";
@@ -16,6 +17,15 @@ export function StatusBadge({ status }: { status: Status }) {
   );
 }
 
+/** Who a booking is with. Unassigned is flagged so it can't be missed. */
+export function Assignee({ id }: { id: string }) {
+  return isAssigned(id) ? (
+    <span className="adm-who">{assigneeName(id)}</span>
+  ) : (
+    <span className="adm-who adm-who-none">{assigneeName(id)}</span>
+  );
+}
+
 export function BookingsTable({ rows }: { rows: Booking[] }) {
   return (
     <div className="adm-table-wrap">
@@ -25,7 +35,7 @@ export function BookingsTable({ rows }: { rows: Booking[] }) {
             <th>Appointment</th>
             <th>Customer</th>
             <th>Service</th>
-            <th>Artisan</th>
+            <th>Assigned to</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -42,7 +52,9 @@ export function BookingsTable({ rows }: { rows: Booking[] }) {
                 <span className="adm-sub">{b.phone}</span>
               </td>
               <td data-label="Service">{serviceName(b.service)}</td>
-              <td data-label="Artisan">{stylistName(b.stylist)}</td>
+              <td data-label="Assigned to">
+                <Assignee id={b.stylist} />
+              </td>
               <td data-label="Status">
                 <StatusBadge status={b.status} />
               </td>

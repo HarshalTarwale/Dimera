@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
 import { exportBookings, parseFilters } from "@/lib/admin/bookings";
-import { serviceName, statusLabels, stylistName } from "@/lib/bookings";
+import { assigneeName, serviceName, statusLabels } from "@/lib/bookings";
 import { formatTimestamp, salonToday } from "@/lib/time";
 
 /** Quotes a value, and stops spreadsheets from running customer text as a formula. */
@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
     "Time",
     "Status",
     "Service",
-    "Artisan",
+    "Assigned to",
     "Name",
     "Phone",
     "Email",
@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
     b.appointment_time,
     statusLabels[b.status] ?? b.status,
     serviceName(b.service),
-    stylistName(b.stylist),
+    assigneeName(b.stylist),
     b.name,
     b.phone,
     b.email,
