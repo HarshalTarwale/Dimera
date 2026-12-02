@@ -54,6 +54,8 @@ export type NewRequest = {
   email: string;
   phone: string;
   notes: string | null;
+  /** The signed-in customer making the booking, if any. */
+  customerId?: string | null;
 };
 
 /** How long to keep trying while other customers book the same day. */
@@ -96,9 +98,9 @@ export async function insertIfFree(r: NewRequest): Promise<string | null> {
       sql`
         INSERT INTO reservations
           (service, stylist, appointment_date, appointment_time, duration_min,
-           name, email, phone, notes)
+           name, email, phone, notes, customer_id)
         SELECT ${r.service}, ${r.stylist}, ${r.date}::date, ${r.time}, ${r.minutes}::int,
-               ${r.name}, ${r.email}, ${r.phone}, ${r.notes}
+               ${r.name}, ${r.email}, ${r.phone}, ${r.notes}, ${r.customerId ?? null}::uuid
         WHERE current_setting('dimera.day_locked') = 'true'
           AND (${dayVersion(sql, r.date)}) = ${version}::text
         RETURNING id`,

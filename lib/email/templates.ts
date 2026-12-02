@@ -82,7 +82,7 @@ const where = (): Row => [
 ];
 
 /** A calendar entry as long as the treatment. */
-function calendarLink(b: Booking) {
+export function calendarLink(b: Booking) {
   const stamp = (time: string) =>
     `${b.appointment_date.replaceAll("-", "")}T${time.replace(":", "")}00`;
   // Kept within the day, so a late visit can't end before it starts.

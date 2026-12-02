@@ -10,6 +10,7 @@ import StatusActions from "@/components/admin/StatusActions";
 import { BookingsTable, PaymentBadge, StatusBadge } from "@/components/admin/ui";
 import { getBooking, getBookingContext } from "@/lib/admin/bookings";
 import { getAbsenceConflicts } from "@/lib/admin/attendance";
+import { loyaltyNote, loyaltyVisits } from "@/lib/admin/loyalty";
 import { fromMinutes, toMinutes } from "@/lib/availability";
 import { emailConfigured } from "@/lib/email/send";
 import { kindForStatus } from "@/lib/email/notify";
@@ -62,6 +63,9 @@ export default async function BookingPage({
 
   const { events, history, conflicts } = await getBookingContext(booking);
   const roster = await getRoster();
+  const loyalty = loyaltyNote(
+    (await loyaltyVisits([booking.id])).get(booking.id),
+  );
   const { clashes } = conflicts;
   const options = nextStatuses(
     booking.status,
@@ -197,6 +201,7 @@ export default async function BookingPage({
                       }
                     : null
                 }
+                loyalty={loyalty}
                 suggested={listPrice(booking.service).suggested}
                 hint={listPrice(booking.service).hint}
                 today={salonToday()}

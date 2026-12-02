@@ -155,5 +155,33 @@ await sql`
   WHERE r.payment_amount IS NOT NULL AND r.commission_staff IS NULL AND s.id = r.stylist
 `;
 
+// Customer accounts (sign in with Google). Bookings are linked to an account by
+// the account's verified email, and by customer_id for bookings made while signed in.
+await sql`
+  CREATE TABLE IF NOT EXISTS customers (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    google_sub    text NOT NULL UNIQUE,
+    email         text NOT NULL,
+    name          text,
+    picture       text,
+    phone         text,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    last_login_at timestamptz NOT NULL DEFAULT now()
+  )
+`;
+await sql`CREATE INDEX IF NOT EXISTS customers_email_idx ON customers (lower(email))`;
+await sql`
+  ALTER TABLE reservations
+    ADD COLUMN IF NOT EXISTS customer_id uuid REFERENCES customers (id) ON DELETE SET NULL
+`;
+await sql`
+  CREATE INDEX IF NOT EXISTS reservations_customer_idx
+  ON reservations (customer_id) WHERE customer_id IS NOT NULL
+`;
+await sql`
+  CREATE INDEX IF NOT EXISTS reservations_email_idx
+  ON reservations (lower(email)) WHERE email IS NOT NULL
+`;
+
 const [{ count }] = await sql`SELECT count(*)::int AS count FROM reservations`;
 console.log(`Database is ready (${count} reservations).`);

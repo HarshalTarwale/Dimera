@@ -114,3 +114,24 @@ Sent through [Resend](https://resend.com), using the settings in `.env.example`.
 - Every email, or failure, is listed in the booking's history. If email is down,
   bookings still save and the dashboard shows a banner.
 - Without `RESEND_API_KEY` and `EMAIL_FROM` nothing is sent.
+
+## Customer accounts and loyalty card
+
+Customers sign in with Google at `/account` (an **Account** link sits in the site header). There they see their loyalty card, upcoming appointments, past visits and a phone number they can save.
+
+**Setup (one time):**
+
+1. Google Cloud Console → APIs & Services → Credentials → *Create OAuth client ID* → type *Web application*.
+2. Add these *Authorized redirect URIs*: `https://www.dimerabeauty.com/api/auth/google/callback` (and `http://localhost:3000/api/auth/google/callback` for local testing).
+3. Put the client ID and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (Vercel env vars), redeploy.
+4. Run `npm run db:setup` once (adds the `customers` table; safe to repeat).
+
+Without the two variables the sign-in page says sign-in is not available yet and nothing else breaks.
+
+**How it works**
+
+- Sign-in uses the OAuth authorization-code flow with PKCE, `state` and `nonce`. Only Google accounts with a *verified* email are accepted. The session is a signed, http-only cookie (30 days) using `SESSION_SECRET`.
+- A booking belongs to an account when it was made while signed in, **or** when its email matches the account's verified Google email. So earlier bookings appear automatically.
+- Customers cannot cancel or reschedule online; the page tells them to call the salon.
+
+**Loyalty card:** 10 stamps per card, one per *completed* visit. The 3rd visit earns 15% off, the 6th 30% off, the 10th a free service; after the 10th a new card starts. The salon applies the reward by hand: the admin booking page and the Payments page show "their 3rd visit, 15% off" so the right amount is entered. The rules live in `lib/loyalty.ts`.

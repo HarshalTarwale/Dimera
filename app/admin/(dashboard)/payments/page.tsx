@@ -4,6 +4,7 @@ import AutoRefresh from "@/components/admin/AutoRefresh";
 import PaymentForm from "@/components/admin/PaymentForm";
 import { Assignee, StatusBadge } from "@/components/admin/ui";
 import { firstParam, type SearchParams } from "@/lib/admin/bookings";
+import { loyaltyNote, loyaltyVisits } from "@/lib/admin/loyalty";
 import { getPaymentsOverview } from "@/lib/admin/payments";
 import { serviceName } from "@/lib/bookings";
 import { getRoster } from "@/lib/staff";
@@ -34,6 +35,7 @@ export default async function PaymentsPage({
   const month = parseMonth(firstParam((await searchParams).month));
   const o = await getPaymentsOverview(month);
   const roster = await getRoster();
+  const visits = await loyaltyVisits(o.awaiting.map((b) => b.id));
   const current = salonMonth();
   const link = (m: string) => `/admin/payments?month=${m}`;
   const takings = o.payments.filter((p) => p.payment_method !== "waived");
@@ -147,6 +149,7 @@ export default async function PaymentsPage({
                   <PaymentForm
                     id={b.id}
                     current={null}
+                    loyalty={loyaltyNote(visits.get(b.id))}
                     suggested={price.suggested}
                     hint={price.hint}
                     today={o.today}

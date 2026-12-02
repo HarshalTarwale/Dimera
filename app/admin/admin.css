@@ -1143,3 +1143,13 @@
     break-inside: avoid;
   }
 }
+
+/* ---------- Loyalty note for staff ---------- */
+
+.adm-loyalty {
+  padding: 8px 12px;
+  border-left: 3px solid #b98a4a;
+  background: #f6ecd8;
+  color: #6b4a14;
+  font-size: 14px;
+}

@@ -96,6 +96,28 @@ export default function BookingDrawer({
   // until then (or if that fails) the original team.
   const [teamList, setTeamList] = useState<{ id: string; name: string }[] | null>(null);
   const slotRequest = useRef(0);
+  // The signed-in customer, if any, so their details can be filled in.
+  const [me, setMe] = useState<{ name: string; email: string; phone: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!alive || !d?.signedIn) return;
+        setMe({ name: d.name, email: d.email, phone: d.phone });
+        // Fill only what is still empty, so nothing already typed is lost.
+        setForm((f) => ({
+          ...f,
+          name: f.name || d.name,
+          email: f.email || d.email,
+          phone: f.phone || d.phone,
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   // Which opening of the drawer is showing, so a slow reply to an earlier one
   // can't change it.
   const currentOpen = useRef(openCount);
@@ -110,7 +132,13 @@ export default function BookingDrawer({
   if (seenOpen !== openCount) {
     setSeenOpen(openCount);
     setStep(presetService ? 1 : 0);
-    setForm({ ...emptyForm, service: presetService ?? "" });
+    setForm({
+      ...emptyForm,
+      service: presetService ?? "",
+      name: me?.name ?? "",
+      email: me?.email ?? "",
+      phone: me?.phone ?? "",
+    });
     setTouched({});
     setSubmitting(false);
     setDone(false);
@@ -361,6 +389,18 @@ export default function BookingDrawer({
               {form.appointment_time} is your preferred appointment{firstName ? `, ${firstName}` : ""}.
               A salon team member must review the request before it is confirmed.
             </p>
+            {me ? (
+              <a href="/account" className="mt-6 font-body text-[11px] uppercase tracking-luxe text-accent-strong underline underline-offset-4">
+                See it in my account
+              </a>
+            ) : (
+              <p className="mt-6 font-body text-xs font-light leading-relaxed text-muted-foreground">
+                Want to track your bookings and collect loyalty rewards?{" "}
+                <a href="/account/signin" className="text-accent-strong underline underline-offset-4">
+                  Sign in with Google
+                </a>
+              </p>
+            )}
             <button
               onClick={closeAndReset}
               className="mt-10 border border-foreground/30 px-8 py-3 font-body text-[11px] uppercase tracking-luxe text-foreground transition-colors hover:bg-foreground hover:text-background"

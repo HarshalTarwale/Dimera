@@ -4,6 +4,7 @@ import { menuItems, serviceDuration, timeSlots } from "@/lib/data";
 import type { Roster } from "@/lib/roster";
 import { getRoster } from "@/lib/staff";
 import { notifyNewRequest } from "@/lib/email/notify";
+import { getCustomer } from "@/lib/customer/auth";
 import { insertIfFree } from "@/lib/slots";
 import { cleanText } from "@/lib/text";
 import { addDays, isPastSlot, isRealDate, salonToday } from "@/lib/time";
@@ -71,7 +72,10 @@ export async function POST(request: Request) {
   try {
     const minutes = serviceDuration(r.service);
     const notes = r.notes || null;
+    // Signed in? The booking joins their account.
+    const customer = await getCustomer();
     const id = await insertIfFree({
+      customerId: customer?.id ?? null,
       service: r.service,
       stylist: r.stylist,
       date: r.appointment_date,
