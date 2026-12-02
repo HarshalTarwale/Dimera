@@ -1,6 +1,8 @@
 import { after, NextResponse } from "next/server";
 import { bookingWindowDays, runsPastClosing } from "@/lib/availability";
-import { menuItems, serviceDuration, stylists, timeSlots } from "@/lib/data";
+import { menuItems, serviceDuration, timeSlots } from "@/lib/data";
+import type { Roster } from "@/lib/roster";
+import { getRoster } from "@/lib/staff";
 import { notifyNewRequest } from "@/lib/email/notify";
 import { insertIfFree } from "@/lib/slots";
 import { cleanText } from "@/lib/text";
@@ -34,9 +36,10 @@ function parse(body: unknown): Reservation | null {
   return result;
 }
 
-function validate(r: Reservation): string | null {
+function validate(r: Reservation, roster: Roster): string | null {
   if (!menuItems.some((s) => s.id === r.service)) return "Please choose a service.";
-  if (!stylists.some((s) => s.id === r.stylist)) return "Please choose an artisan.";
+  if (r.stylist !== "any" && !roster.isAssigned(r.stylist))
+    return "Please choose an artisan.";
   if (!isRealDate(r.appointment_date)) return "Please choose a valid date.";
   const today = salonToday();
   if (r.appointment_date < today)
@@ -61,7 +64,8 @@ export async function POST(request: Request) {
   const r = parse(await request.json().catch(() => null));
   if (!r) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
 
-  const problem = validate(r);
+  const roster = await getRoster();
+  const problem = validate(r, roster);
   if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
   try {

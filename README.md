@@ -27,6 +27,27 @@ that changes `scripts/setup-db.mjs`.
   way when adding more: layouts alone don't protect data.
 - Booking statuses and the allowed moves between them are in `lib/bookings.ts`.
 
+## Staff, attendance and commission
+
+- **Staff** (Admin → Staff) is the one list of people. Add an employee with their
+  details, weekly day off and commission rates. People who "take appointments"
+  appear on the calendar, in the assign menus and on the customer booking form,
+  and booking capacity follows the list. Staff are switched off, never deleted;
+  someone with upcoming bookings can't be switched off until those are moved.
+  The three original people are created by `npm run db:setup`.
+- **Attendance** (Admin → Attendance): a daily sheet (present, late, half day,
+  absent, on leave, day off, with check-in/out times and notes), a month grid with
+  a summary and hours, and a CSV export. Bookings given to someone who is away
+  are flagged on the sheet, the booking page and the Overview.
+- **Commission** (Admin → Commission): each payment saves who earned it and at
+  what rate (their default, or their rate for that type of treatment), so changing
+  a rate never changes past months. Monthly overview and per-person statement
+  (printable, CSV), plus payouts so the salon can see what is still owed. Money
+  collected on a visit nobody was assigned to earns no commission.
+- If the staff list can't be read, the site falls back to the original three
+  people so customers can still book.
+- Needs `npm run db:setup` (adds the staff, attendance and payout tables).
+
 ## Payments
 
 - Admin → **Payments**. Staff record what was collected for a visit: the amount

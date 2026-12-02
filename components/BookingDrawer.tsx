@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import Image from "next/image";
-import { menuItems, priceMenu, stylists, timeSlots } from "@/lib/data";
+import { menuItems, priceMenu, stylists, team, timeSlots } from "@/lib/data";
 import { bookingWindowDays } from "@/lib/availability";
 import { addDays, formatDate, isPastSlot, salonToday } from "@/lib/time";
 import { Check, ChevronLeft, ChevronRight, X } from "./icons";
@@ -92,6 +92,9 @@ export default function BookingDrawer({
   // Free artisans for each start time on the chosen day; null until known.
   const [slots, setSlots] = useState<Record<string, string[]> | null>(null);
   const [slotsLoading, setSlotsLoading] = useState(false);
+  // Who can be booked. The salon's staff list, as reported with the free times;
+  // until then (or if that fails) the original team.
+  const [teamList, setTeamList] = useState<{ id: string; name: string }[] | null>(null);
   const slotRequest = useRef(0);
   // Which opening of the drawer is showing, so a slow reply to an earlier one
   // can't change it.
@@ -153,9 +156,13 @@ export default function BookingDrawer({
         `/api/availability?date=${encodeURIComponent(date)}&service=${encodeURIComponent(service)}`,
       );
       if (!res.ok) throw new Error("unavailable");
-      const data: { slots: Record<string, string[]> } = await res.json();
+      const data: {
+        slots: Record<string, string[]>;
+        team?: { id: string; name: string }[];
+      } = await res.json();
       if (request !== slotRequest.current) return;
       setSlots(data.slots);
+      if (data.team) setTeamList(data.team);
       // Let go of a time, or an artisan, that is no longer free.
       setForm((f) => {
         const free = data.slots[f.appointment_time];
@@ -524,7 +531,10 @@ export default function BookingDrawer({
 
               {step === 2 && (
                 <div className="grid grid-cols-1 gap-2">
-                  {stylists
+                  {[
+                    stylists[0],
+                    ...(teamList ?? team).map((t) => ({ ...t, role: "Dimera team" })),
+                  ]
                     .filter(
                       (s) =>
                         s.id === "any" ||

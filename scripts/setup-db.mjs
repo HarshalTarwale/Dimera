@@ -77,5 +77,83 @@ await sql`
   ON admin_login_attempts (client, created_at)
 `;
 
+// Staff: who works at the salon, attendance, and commission.
+await sql`
+  CREATE TABLE IF NOT EXISTS staff (
+    id              text PRIMARY KEY,
+    name            text NOT NULL,
+    title           text,
+    phone           text,
+    joined_on       date,
+    day_off         smallint,
+    bookable        boolean NOT NULL DEFAULT true,
+    active          boolean NOT NULL DEFAULT true,
+    commission_rate numeric(5,2) NOT NULL DEFAULT 0,
+    sort_order      integer NOT NULL DEFAULT 0,
+    created_at      timestamptz NOT NULL DEFAULT now()
+  )
+`;
+// The original team. Their ids match the bookings already in the database.
+await sql`
+  INSERT INTO staff (id, name, title, bookable, sort_order) VALUES
+    ('joy', 'Joy', 'Dimera team', true, 1),
+    ('alexi', 'Alexi', 'Dimera team', true, 2),
+    ('monzour', 'Monzour', 'Dimera team', true, 3)
+  ON CONFLICT (id) DO NOTHING
+`;
+await sql`
+  CREATE TABLE IF NOT EXISTS staff_category_rates (
+    staff_id text NOT NULL REFERENCES staff (id) ON DELETE CASCADE,
+    category text NOT NULL,
+    rate     numeric(5,2) NOT NULL,
+    PRIMARY KEY (staff_id, category)
+  )
+`;
+await sql`
+  CREATE TABLE IF NOT EXISTS attendance (
+    staff_id   text NOT NULL REFERENCES staff (id) ON DELETE CASCADE,
+    day        date NOT NULL,
+    status     text NOT NULL,
+    check_in   text,
+    check_out  text,
+    note       text,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (staff_id, day)
+  )
+`;
+// Commission: the person and rate are saved with each payment, so changing a
+// rate later never rewrites past months.
+await sql`
+  ALTER TABLE reservations
+    ADD COLUMN IF NOT EXISTS commission_staff text,
+    ADD COLUMN IF NOT EXISTS commission_rate numeric(5,2)
+`;
+await sql`
+  CREATE INDEX IF NOT EXISTS reservations_commission_idx
+  ON reservations (commission_staff, paid_on) WHERE payment_amount IS NOT NULL
+`;
+await sql`
+  CREATE TABLE IF NOT EXISTS commission_payouts (
+    id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    staff_id text NOT NULL REFERENCES staff (id),
+    month    text NOT NULL,
+    amount   numeric(10,2) NOT NULL,
+    paid_on  date NOT NULL,
+    note     text,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )
+`;
+await sql`
+  CREATE INDEX IF NOT EXISTS commission_payouts_idx
+  ON commission_payouts (staff_id, month)
+`;
+// Payments recorded before commission existed: credit the person who did the visit.
+await sql`
+  UPDATE reservations r
+  SET commission_staff = r.stylist, commission_rate = s.commission_rate
+  FROM staff s
+  WHERE r.payment_amount IS NOT NULL AND r.commission_staff IS NULL AND s.id = r.stylist
+`;
+
 const [{ count }] = await sql`SELECT count(*)::int AS count FROM reservations`;
 console.log(`Database is ready (${count} reservations).`);

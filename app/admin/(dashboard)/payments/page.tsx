@@ -6,6 +6,7 @@ import { Assignee, StatusBadge } from "@/components/admin/ui";
 import { firstParam, type SearchParams } from "@/lib/admin/bookings";
 import { getPaymentsOverview } from "@/lib/admin/payments";
 import { serviceName } from "@/lib/bookings";
+import { getRoster } from "@/lib/staff";
 import {
   formatAed,
   listPrice,
@@ -32,6 +33,7 @@ export default async function PaymentsPage({
 }) {
   const month = parseMonth(firstParam((await searchParams).month));
   const o = await getPaymentsOverview(month);
+  const roster = await getRoster();
   const current = salonMonth();
   const link = (m: string) => `/admin/payments?month=${m}`;
   const takings = o.payments.filter((p) => p.payment_method !== "waived");
@@ -136,7 +138,7 @@ export default async function PaymentsPage({
                     <StatusBadge status={b.status} />
                   </div>
                   <p>
-                    {serviceName(b.service)} · <Assignee id={b.stylist} />
+                    {serviceName(b.service)} · <Assignee id={b.stylist} roster={roster} />
                   </p>
                   <p className="adm-muted">
                     {formatShortDate(b.appointment_date)}, {b.appointment_time} ·{" "}
@@ -196,7 +198,7 @@ export default async function PaymentsPage({
                     </td>
                     <td data-label="Treatment">{serviceName(p.service)}</td>
                     <td data-label="Assigned to">
-                      <Assignee id={p.stylist} />
+                      <Assignee id={p.stylist} roster={roster} />
                     </td>
                     <td data-label="How">{method(p.payment_method)}</td>
                     <td data-label="Amount" className="adm-num">
