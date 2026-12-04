@@ -3,12 +3,11 @@
 import { startTransition, useActionState, useRef, useState } from "react";
 import Link from "next/link";
 import { saveBookingAction } from "@/app/admin/actions";
-import { serviceName, stylistName, type Booking } from "@/lib/bookings";
+import { serviceName, type Booking } from "@/lib/bookings";
 import {
   menuItems,
   priceMenu,
   serviceDuration,
-  stylists,
   timeSlots,
 } from "@/lib/data";
 
@@ -16,9 +15,20 @@ type Props = {
   /** The booking to edit, or null to add a new one. */
   booking: Booking | null;
   defaults?: { date: string; time: string; stylist: string };
+  /** Who can be chosen, with "Unassigned" first. */
+  team: { id: string; label: string }[];
+  /** The current person's name, and whether they can still be chosen. */
+  stylistLabel: string;
+  stylistAssigned: boolean;
 };
 
-export default function BookingForm({ booking, defaults }: Props) {
+export default function BookingForm({
+  booking,
+  defaults,
+  team,
+  stylistLabel,
+  stylistAssigned,
+}: Props) {
   const [state, save, pending] = useActionState(
     saveBookingAction.bind(null, booking?.id ?? null),
     {},
@@ -117,14 +127,17 @@ export default function BookingForm({ booking, defaults }: Props) {
           />
         </label>
         <label className="adm-field">
-          <span>Artisan</span>
+          <span>Assigned to</span>
           <select name="stylist" defaultValue={stylist}>
-            {!stylists.some((s) => s.id === stylist) && (
-              <option value={stylist}>{stylistName(stylist)}</option>
+            {/* A former team member can stay on an old booking, but not be picked. */}
+            {stylist !== "any" && !stylistAssigned && (
+              <option value={stylist} disabled>
+                {stylistLabel}: choose someone else
+              </option>
             )}
-            {stylists.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
+            {team.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.id === "any" ? "Unassigned (needed before confirming)" : c.label}
               </option>
             ))}
           </select>
@@ -205,7 +218,7 @@ export default function BookingForm({ booking, defaults }: Props) {
       {/* Stays after the main button: Enter presses the first submit button. */}
       {state.clash && (
         <div role="alert" className="adm-alert adm-alert-warn">
-          <p>{state.clash} Choose another time or artisan, or save it anyway.</p>
+          <p>{state.clash} Choose another time or team member, or save it anyway.</p>
           <button
             type="submit"
             name="force"

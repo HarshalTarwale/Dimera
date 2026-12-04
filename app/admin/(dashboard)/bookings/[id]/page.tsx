@@ -2,29 +2,42 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import DeleteButton from "@/components/admin/DeleteButton";
+import AssignControl from "@/components/admin/AssignControl";
 import NotesForm from "@/components/admin/NotesForm";
+import PaymentForm from "@/components/admin/PaymentForm";
 import ResendEmailButton from "@/components/admin/ResendEmailButton";
 import StatusActions from "@/components/admin/StatusActions";
-import { BookingsTable, StatusBadge } from "@/components/admin/ui";
+import { BookingsTable, PaymentBadge, StatusBadge } from "@/components/admin/ui";
 import { getBooking, getBookingContext } from "@/lib/admin/bookings";
+import { getAbsenceConflicts } from "@/lib/admin/attendance";
+import { loyaltyNote, loyaltyVisits } from "@/lib/admin/loyalty";
 import { fromMinutes, toMinutes } from "@/lib/availability";
 import { emailConfigured } from "@/lib/email/send";
 import { kindForStatus } from "@/lib/email/notify";
+import { getRoster } from "@/lib/staff";
+import type { Roster } from "@/lib/roster";
 import {
   canDelete,
   nextStatuses,
   serviceName,
-  stylistName,
   whatsappNumber,
   type Booking,
 } from "@/lib/bookings";
-import { formatDate, formatTimestamp, salonToday } from "@/lib/time";
+import {
+  canTakePayment,
+  formatAed,
+  listPrice,
+  methodLabels,
+  visitHasHappened,
+  type PaymentMethod,
+} from "@/lib/payments";
+import { formatDate, formatShortDate, formatTimestamp, salonToday } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Booking" };
 
 /** A ready-to-send message that matches where the booking stands. */
-function draftMessage(b: Booking) {
-  const visit = `${serviceName(b.service)} on ${formatDate(b.appointment_date)} at ${b.appointment_time}`;
+function draftMessage(b: Booking, roster: Roster) {
+  const visit = `${serviceName(b.service)}${roster.isAssigned(b.stylist) ? ` with ${roster.name(b.stylist)}` : ""} on ${formatDate(b.appointment_date)} at ${b.appointment_time}`;
   const hello = `Hello ${b.name.split(" ")[0]}, this is Dimera.`;
   switch (b.status) {
     case "pending":
@@ -49,17 +62,26 @@ export default async function BookingPage({
   if (!booking) notFound();
 
   const { events, history, conflicts } = await getBookingContext(booking);
+  const roster = await getRoster();
+  const loyalty = loyaltyNote(
+    (await loyaltyVisits([booking.id])).get(booking.id),
+  );
   const { clashes } = conflicts;
   const options = nextStatuses(
     booking.status,
     booking.appointment_date,
     salonToday(),
   );
-  const message = encodeURIComponent(draftMessage(booking));
+  const message = encodeURIComponent(draftMessage(booking, roster));
   const holdsTime =
     booking.status === "pending" || booking.status === "confirmed";
   const showClash = holdsTime && clashes.length > 0;
   const showFull = holdsTime && conflicts.full;
+  const away =
+    holdsTime &&
+    (await getAbsenceConflicts(booking.appointment_date)).some(
+      (b) => b.id === booking.id,
+    );
 
   return (
     <>
@@ -68,9 +90,20 @@ export default async function BookingPage({
         <StatusBadge status={booking.status} />
       </div>
 
+      {away && (
+        <div role="status" className="adm-alert adm-alert-warn">
+          {roster.name(booking.stylist)} is marked as away on this day (absent, on
+          leave or day off).{" "}
+          <Link href={`/admin/attendance?date=${booking.appointment_date}`} className="adm-link">
+            See attendance
+          </Link>
+          . Reassign this booking or change their attendance.
+        </div>
+      )}
+
       {showClash && (
         <div className="adm-alert adm-alert-warn">
-          {stylistName(booking.stylist)} is also booked during this visit:{" "}
+          {roster.name(booking.stylist)} is also booked during this visit:{" "}
           {clashes.map((c, i) => (
             <span key={c.id}>
               {i > 0 && ", "}
@@ -84,8 +117,9 @@ export default async function BookingPage({
 
       {showFull && (
         <div className="adm-alert adm-alert-warn">
-          There aren&rsquo;t enough free artisans to cover this visit and every
-          booking around it. Move one of them or change its artisan.
+          There aren&rsquo;t enough free team members to cover this visit and
+          every booking around it. Move one of them or change who it is
+          assigned to.
         </div>
       )}
 
@@ -109,8 +143,17 @@ export default async function BookingPage({
                 )}{" "}
                 ({booking.duration_min} min)
               </dd>
-              <dt>Artisan</dt>
-              <dd>{stylistName(booking.stylist)}</dd>
+              <dt>Assigned to</dt>
+              <dd>
+                <AssignControl
+                  id={booking.id}
+                  current={booking.stylist}
+                  currentLabel={roster.name(booking.stylist)}
+                  canUnassign={booking.status === "pending"}
+                  team={roster.choices(false)}
+                  compact
+                />
+              </dd>
               <dt>Customer notes</dt>
               <dd className="adm-prewrap">{booking.notes || "None"}</dd>
             </dl>
@@ -118,6 +161,7 @@ export default async function BookingPage({
               id={booking.id}
               status={booking.status}
               options={options}
+              canConfirm={roster.isAssigned(booking.stylist)}
             />
             <div className="adm-actions">
               <Link href={`/admin/bookings/${booking.id}/edit`} className="adm-btn">
@@ -130,6 +174,49 @@ export default async function BookingPage({
                 See that day
               </Link>
             </div>
+          </section>
+
+          <section className="adm-card" id="payment">
+            <div className="adm-row">
+              <h2 className="adm-heading">Payment</h2>
+              <PaymentBadge b={booking} />
+            </div>
+            {booking.payment_amount !== null && (
+              <p>
+                {booking.payment_method === "waived"
+                  ? "Marked as no charge"
+                  : `Collected ${formatAed(booking.payment_amount)} by ${(methodLabels[booking.payment_method as PaymentMethod] ?? booking.payment_method ?? "").toLowerCase()}`}
+                {booking.paid_on && ` on ${formatShortDate(booking.paid_on)}`}
+              </p>
+            )}
+            {canTakePayment(booking.status) ? (
+              <PaymentForm
+                id={booking.id}
+                current={
+                  booking.payment_amount !== null && booking.payment_method && booking.paid_on
+                    ? {
+                        amount: booking.payment_amount,
+                        method: booking.payment_method,
+                        paid_on: booking.paid_on,
+                      }
+                    : null
+                }
+                loyalty={loyalty}
+                suggested={listPrice(booking.service).suggested}
+                hint={listPrice(booking.service).hint}
+                today={salonToday()}
+                canComplete={
+                  booking.status === "confirmed" &&
+                  visitHasHappened(booking.appointment_date, booking.appointment_time)
+                }
+              />
+            ) : (
+              <p className="adm-muted">
+                {booking.status === "pending"
+                  ? "Payments can be recorded once the booking is confirmed."
+                  : "Payments can't be recorded for a cancelled or declined booking."}
+              </p>
+            )}
           </section>
 
           <section className="adm-card">
@@ -223,7 +310,7 @@ export default async function BookingPage({
       {history.length > 0 && (
         <section>
           <h2 className="adm-heading">Other bookings from this number</h2>
-          <BookingsTable rows={history} />
+          <BookingsTable rows={history} roster={roster} />
         </section>
       )}
     </>

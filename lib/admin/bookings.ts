@@ -2,6 +2,8 @@ import "server-only";
 import { bookingColumns, getSql } from "@/lib/db";
 import { isStatus, type Booking, type Status } from "@/lib/bookings";
 import { checkSlot, toMinutes } from "@/lib/availability";
+import { getRoster } from "@/lib/staff";
+import { commissionRateFor, commissionStaffFor } from "./commission";
 import { cleanText, shorten } from "@/lib/text";
 import { addDays, isRealDate, salonToday } from "@/lib/time";
 import { requireAdmin } from "./auth";
@@ -193,6 +195,7 @@ export async function findConflicts(slot: Slot, exceptId: string | null) {
     slot.stylist,
     start,
     start + slot.duration_min,
+    (await getRoster()).artisanIds,
   );
   return {
     clashes: rows.filter((r) => check.clashes.some((c) => c.id === r.id)),
@@ -233,6 +236,8 @@ export type Customer = {
   no_shows: number;
   last_visit: string | null;
   next_visit: string | null;
+  /** AED collected across all of their visits, e.g. "450.00". */
+  paid: string;
 };
 
 /** One row per phone number; the last 9 digits match +971 5x and 05x alike. */
@@ -260,7 +265,8 @@ export async function listCustomers(q: string, requestedPage: number) {
       (max(appointment_date) FILTER (WHERE status = 'completed'))::text AS last_visit,
       (min(appointment_date) FILTER (
         WHERE status = 'confirmed' AND appointment_date >= ${today}::date
-      ))::text AS next_visit
+      ))::text AS next_visit,
+      coalesce(sum(payment_amount), 0)::text AS paid
     FROM reservations WHERE ${matching}
     GROUP BY ${key}
     ORDER BY max(created_at) DESC
@@ -290,7 +296,14 @@ export async function changeStatus(
 
 export type BookingInput = Omit<
   Booking,
-  "id" | "created_at" | "admin_notes" | "source" | "status"
+  | "id"
+  | "created_at"
+  | "admin_notes"
+  | "source"
+  | "status"
+  | "payment_amount"
+  | "payment_method"
+  | "paid_on"
 >;
 
 export async function createBooking(
@@ -319,6 +332,7 @@ export async function updateBooking(
   id: string,
   b: BookingInput,
   message: string,
+  category: string,
 ) {
   const sql = await adminSql();
   const rows = await sql`
@@ -328,12 +342,39 @@ export async function updateBooking(
         appointment_date = ${b.appointment_date}::date,
         appointment_time = ${b.appointment_time}, duration_min = ${b.duration_min}::int,
         name = ${b.name}, email = ${b.email}, phone = ${b.phone}, notes = ${b.notes},
+        commission_staff = CASE WHEN payment_amount IS NULL THEN NULL
+          ELSE ${commissionStaffFor(sql, b.stylist)} END,
+        commission_rate = CASE WHEN payment_amount IS NULL THEN NULL
+          ELSE ${commissionRateFor(sql, b.stylist, category)} END,
         -- A new time deserves a new reminder.
         reminder_sent_at = CASE
           WHEN appointment_date = ${b.appointment_date}::date
             AND appointment_time = ${b.appointment_time} THEN reminder_sent_at
           ELSE NULL END
       WHERE id = ${id}::uuid RETURNING id
+    )
+    INSERT INTO reservation_events (reservation_id, message)
+    SELECT id, ${message}::text FROM changed RETURNING reservation_id`;
+  return rows.length > 0;
+}
+
+/** False when the booking is gone or was assigned to someone else meanwhile. */
+export async function assignBooking(
+  id: string,
+  from: string,
+  to: string,
+  message: string,
+  category: string,
+) {
+  const sql = await adminSql();
+  const rows = await sql`
+    WITH changed AS (
+      UPDATE reservations SET stylist = ${to},
+        commission_staff = CASE WHEN payment_amount IS NULL THEN NULL
+          ELSE ${commissionStaffFor(sql, to)} END,
+        commission_rate = CASE WHEN payment_amount IS NULL THEN NULL
+          ELSE ${commissionRateFor(sql, to, category)} END
+      WHERE id = ${id}::uuid AND stylist = ${from} RETURNING id
     )
     INSERT INTO reservation_events (reservation_id, message)
     SELECT id, ${message}::text FROM changed RETURNING reservation_id`;
@@ -348,11 +389,12 @@ export async function saveAdminNotes(id: string, notes: string | null) {
   return rows.length > 0;
 }
 
-/** False when the booking is gone or no longer in a status that may be erased. */
+/** False when the booking is gone, not closed, or has a payment recorded. */
 export async function removeBooking(id: string) {
   const sql = await adminSql();
   const rows = await sql`
     DELETE FROM reservations
-    WHERE id = ${id}::uuid AND status IN ('declined', 'cancelled') RETURNING id`;
+    WHERE id = ${id}::uuid AND status IN ('declined', 'cancelled')
+      AND payment_amount IS NULL RETURNING id`;
   return rows.length > 0;
 }
